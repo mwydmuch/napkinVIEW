@@ -25,7 +25,6 @@ except ImportError:  # pragma: no cover - optional
     except ImportError:
         tomllib = None
 
-DEFAULT_ROOT_DIR = Path(__file__).resolve().parents[1]
 PUBLIC_DIR = Path(__file__).resolve().parent / "public"
 EXCLUDE_DIRS = {
     ".git",
@@ -146,6 +145,12 @@ def list_configs(root_dir: Path) -> list[dict]:
         except Exception:
             continue
     return configs
+
+
+def resolve_root_dir(root_dir: str | None) -> Path:
+    if root_dir:
+        return Path(root_dir).expanduser().resolve()
+    return Path.cwd().resolve()
 
 
 def make_handler(root_dir: Path):
@@ -271,7 +276,7 @@ def make_handler(root_dir: Path):
 
 
 def serve(host: str = "127.0.0.1", port: int = 8000, root_dir: str | None = None) -> None:
-    root_path = Path(root_dir).expanduser().resolve() if root_dir else DEFAULT_ROOT_DIR
+    root_path = resolve_root_dir(root_dir)
     if not root_path.exists():
         raise SystemExit(f"Root directory not found: {root_path}")
     handler = make_handler(root_path)

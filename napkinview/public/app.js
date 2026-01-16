@@ -33,8 +33,61 @@ const guessXKeys = [
 ];
 
 const PREVIEW_ROWS = 25;
-const SELECTED_FILE_CLASSES = ["bg-sky-200/80", "text-slate-900", "font-semibold"];
-const ACTIVE_FILE_CLASSES = ["ring-2", "ring-sky-300"];
+const SELECTED_FILE_CLASSES = [
+  "bg-sky-200/80",
+  "text-slate-900",
+  "font-semibold",
+  "dark:bg-slate-800/70",
+  "dark:text-slate-100",
+];
+const ACTIVE_FILE_CLASSES = ["ring-2", "ring-sky-300", "dark:ring-sky-500/60"];
+const THEME_STORAGE_KEY = "napkinview-theme";
+
+function getStoredTheme() {
+  const stored = localStorage.getItem(THEME_STORAGE_KEY);
+  return stored === "dark" || stored === "light" ? stored : null;
+}
+
+function getPreferredTheme() {
+  const stored = getStoredTheme();
+  if (stored) {
+    return stored;
+  }
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
+function isDarkMode() {
+  return document.documentElement.classList.contains("dark");
+}
+
+function applyTheme(theme, options = {}) {
+  const { persist = true } = options;
+  const isDark = theme === "dark";
+  document.documentElement.classList.toggle("dark", isDark);
+  const toggle = document.getElementById("theme-toggle");
+  if (toggle) {
+    toggle.textContent = isDark ? "Light mode" : "Dark mode";
+    toggle.setAttribute("aria-pressed", isDark ? "true" : "false");
+  }
+  if (persist) {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }
+  refreshPlotTheme();
+}
+
+function initThemeToggle() {
+  const toggle = document.getElementById("theme-toggle");
+  if (!toggle) {
+    return;
+  }
+  applyTheme(getPreferredTheme(), { persist: false });
+  toggle.addEventListener("click", () => {
+    applyTheme(isDarkMode() ? "light" : "dark");
+  });
+}
 
 function isScalar(value) {
   return value === null || typeof value !== "object";
@@ -133,14 +186,15 @@ function buildTree(node, isRoot = false) {
 
     const summary = document.createElement("summary");
     summary.className =
-      "flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-semibold text-slate-700 hover:bg-sky-100/60 cursor-pointer";
+      "flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-semibold text-slate-700 hover:bg-sky-100/60 cursor-pointer dark:text-slate-200 dark:hover:bg-slate-800/60";
     const title = document.createElement("span");
     title.textContent = node.name;
     summary.appendChild(title);
     details.appendChild(summary);
 
     const wrapper = document.createElement("div");
-    wrapper.className = "ml-3 border-l border-dashed border-sky-200/70 pl-3";
+    wrapper.className =
+      "ml-3 border-l border-dashed border-sky-200/70 pl-3 dark:border-slate-700/60";
     node.children.forEach((child) => {
       wrapper.appendChild(buildTree(child));
     });
@@ -151,7 +205,7 @@ function buildTree(node, isRoot = false) {
 
   const row = document.createElement("div");
   row.className =
-    "file-item flex min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm text-slate-700 transition hover:bg-sky-100/70";
+    "file-item flex min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm text-slate-700 transition hover:bg-sky-100/70 dark:text-slate-200 dark:hover:bg-slate-800/70";
   row.dataset.path = node.path;
 
   const labelButton = document.createElement("button");
@@ -163,7 +217,7 @@ function buildTree(node, isRoot = false) {
   const addButton = document.createElement("button");
   addButton.type = "button";
   addButton.className =
-    "add-file-button flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-white text-xs font-semibold text-sky-600 transition hover:bg-sky-100/70";
+    "add-file-button flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-white text-xs font-semibold text-sky-600 transition hover:bg-sky-100/70 dark:border-slate-700/60 dark:bg-slate-900 dark:text-sky-300 dark:hover:bg-slate-800/70";
   addButton.textContent = "+";
   addButton.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -414,10 +468,11 @@ function renderScalarGrid(entries) {
   entries.forEach(([key, value]) => {
     const wrapper = document.createElement("div");
     const dt = document.createElement("dt");
-    dt.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+    dt.className =
+      "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400";
     dt.textContent = key;
     const dd = document.createElement("dd");
-    dd.className = "text-sm font-semibold text-slate-900";
+    dd.className = "text-sm font-semibold text-slate-900 dark:text-slate-100";
     dd.textContent = formatScalar(value);
     wrapper.appendChild(dt);
     wrapper.appendChild(dd);
@@ -436,10 +491,11 @@ function renderValue(value, title, options = {}) {
 
   const block = document.createElement("div");
   block.className =
-    "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm space-y-3";
+    "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm space-y-3 dark:border-slate-700/60 dark:bg-slate-900/80";
   if (title) {
     const heading = document.createElement("h3");
-    heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-sky-600";
+    heading.className =
+      "text-xs font-semibold uppercase tracking-[0.2em] text-sky-600 dark:text-sky-300";
     heading.textContent = title;
     block.appendChild(heading);
   }
@@ -451,11 +507,12 @@ function renderValue(value, title, options = {}) {
 function renderObject(obj, title, options = {}) {
   const block = document.createElement("div");
   block.className =
-    "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm space-y-3";
+    "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm space-y-3 dark:border-slate-700/60 dark:bg-slate-900/80";
 
   if (title) {
     const heading = document.createElement("h3");
-    heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-sky-600";
+    heading.className =
+      "text-xs font-semibold uppercase tracking-[0.2em] text-sky-600 dark:text-sky-300";
     heading.textContent = title;
     block.appendChild(heading);
   }
@@ -504,11 +561,12 @@ function renderObject(obj, title, options = {}) {
 function renderList(list, title, options = {}) {
   const wrapper = document.createElement("details");
   const type = detectListType(list);
-  wrapper.className = "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm";
+  wrapper.className =
+    "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/80";
   wrapper.open = type === "number" || list.length <= 40;
 
   const summary = document.createElement("summary");
-  summary.className = "cursor-pointer text-sm font-semibold text-slate-900";
+  summary.className = "cursor-pointer text-sm font-semibold text-slate-900 dark:text-slate-100";
   summary.textContent = `${title} (list, ${list.length} items)`;
   wrapper.appendChild(summary);
 
@@ -519,13 +577,13 @@ function renderList(list, title, options = {}) {
 
   const typeBadge = document.createElement("span");
   typeBadge.className =
-    "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700";
+    "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700 dark:bg-sky-900/40 dark:text-sky-200";
   typeBadge.textContent = `type: ${type}`;
   meta.appendChild(typeBadge);
 
   const lenBadge = document.createElement("span");
   lenBadge.className =
-    "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700";
+    "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700 dark:bg-sky-900/40 dark:text-sky-200";
   lenBadge.textContent = `items: ${list.length}`;
   meta.appendChild(lenBadge);
 
@@ -533,7 +591,7 @@ function renderList(list, title, options = {}) {
 
   if (type === "empty") {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "Empty list";
     body.appendChild(note);
   } else if (type === "number") {
@@ -541,7 +599,7 @@ function renderList(list, title, options = {}) {
     if (stats) {
       const statsBadge = document.createElement("span");
       statsBadge.className =
-        "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700";
+        "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700 dark:bg-sky-900/40 dark:text-sky-200";
       statsBadge.textContent = `min ${formatNumber(stats.min)} max ${formatNumber(
         stats.max
       )} mean ${formatNumber(stats.mean)}`;
@@ -560,7 +618,7 @@ function renderList(list, title, options = {}) {
     body.appendChild(renderArrayTable(list));
   } else {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "Mixed list types. Showing a preview of values.";
     body.appendChild(note);
     body.appendChild(renderScalarList(list.slice(0, PREVIEW_ROWS)));
@@ -585,7 +643,7 @@ function renderScalarList(list) {
   ["index", "value"].forEach((label) => {
     const th = document.createElement("th");
     th.className =
-      "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+      "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
     th.textContent = label;
     headerRow.appendChild(th);
   });
@@ -595,10 +653,12 @@ function renderScalarList(list) {
   list.slice(0, PREVIEW_ROWS).forEach((value, index) => {
     const row = document.createElement("tr");
     const tdIndex = document.createElement("td");
-    tdIndex.className = "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700";
+    tdIndex.className =
+      "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
     tdIndex.textContent = index;
     const tdValue = document.createElement("td");
-    tdValue.className = "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700";
+    tdValue.className =
+      "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
     tdValue.textContent = formatValue(value);
     row.appendChild(tdIndex);
     row.appendChild(tdValue);
@@ -608,7 +668,7 @@ function renderScalarList(list) {
   wrap.appendChild(table);
   if (list.length > PREVIEW_ROWS) {
     const note = document.createElement("p");
-    note.className = "mt-2 text-xs text-slate-500";
+    note.className = "mt-2 text-xs text-slate-500 dark:text-slate-400";
     note.textContent = `Previewing ${PREVIEW_ROWS} of ${list.length} items.`;
     wrap.appendChild(note);
   }
@@ -621,7 +681,7 @@ function renderArrayTable(list) {
   const rowLength = list[0] ? list[0].length : 0;
   if (!rowLength) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "Empty nested arrays";
     wrap.appendChild(note);
     return wrap;
@@ -633,7 +693,7 @@ function renderArrayTable(list) {
   Array.from({ length: rowLength }, (_, i) => `col ${i}`).forEach((label) => {
     const th = document.createElement("th");
     th.className =
-      "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+      "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
     th.textContent = label;
     headerRow.appendChild(th);
   });
@@ -644,7 +704,8 @@ function renderArrayTable(list) {
     const tr = document.createElement("tr");
     row.forEach((cell) => {
       const td = document.createElement("td");
-      td.className = "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700";
+      td.className =
+        "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
       td.textContent = formatValue(cell);
       tr.appendChild(td);
     });
@@ -654,7 +715,7 @@ function renderArrayTable(list) {
   wrap.appendChild(table);
   if (list.length > PREVIEW_ROWS) {
     const note = document.createElement("p");
-    note.className = "mt-2 text-xs text-slate-500";
+    note.className = "mt-2 text-xs text-slate-500 dark:text-slate-400";
     note.textContent = `Previewing ${PREVIEW_ROWS} of ${list.length} rows.`;
     wrap.appendChild(note);
   }
@@ -678,7 +739,7 @@ function renderObjectList(list, title, options = {}) {
 
   if (list.length > PREVIEW_ROWS) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = `Previewing ${PREVIEW_ROWS} of ${list.length} items.`;
     wrap.appendChild(note);
   }
@@ -699,7 +760,7 @@ function renderTable(rows, columns) {
   normalized.forEach((col) => {
     const th = document.createElement("th");
     th.className =
-      "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+      "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
     th.textContent = col.label;
     headerRow.appendChild(th);
   });
@@ -710,7 +771,8 @@ function renderTable(rows, columns) {
     const tr = document.createElement("tr");
     normalized.forEach((col) => {
       const td = document.createElement("td");
-      td.className = "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700";
+      td.className =
+        "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
       td.textContent = formatValue(row[col.key]);
       tr.appendChild(td);
     });
@@ -726,7 +788,7 @@ function ensurePlotly(container) {
     return true;
   }
   const note = document.createElement("p");
-  note.className = "text-xs text-sky-700";
+  note.className = "text-xs text-sky-700 dark:text-sky-300";
   note.textContent = "Plotly.js failed to load. Check network access to the CDN.";
   container.appendChild(note);
   return false;
@@ -735,7 +797,7 @@ function ensurePlotly(container) {
 function createPlotBox() {
   const box = document.createElement("div");
   box.className =
-    "plot-box resize overflow-hidden rounded-xl border border-sky-200 bg-white p-3";
+    "plot-box resize overflow-hidden rounded-xl border border-sky-200 bg-white p-3 dark:border-slate-700/60 dark:bg-slate-900/80";
   box.style.height = "340px";
   box.style.minHeight = "260px";
   box.style.width = "100%";
@@ -764,6 +826,76 @@ function attachPlotResizeObserver(plot, box) {
   plot.dataset.plotlyObserver = "true";
 }
 
+function getPlotThemeLayout() {
+  if (isDarkMode()) {
+    return {
+      paper_bgcolor: "#0f172a",
+      plot_bgcolor: "#0f172a",
+      font: { color: "#e2e8f0" },
+      xaxis: {
+        gridcolor: "#1e293b",
+        zerolinecolor: "#334155",
+        linecolor: "#334155",
+        tickcolor: "#64748b",
+      },
+      yaxis: {
+        gridcolor: "#1e293b",
+        zerolinecolor: "#334155",
+        linecolor: "#334155",
+        tickcolor: "#64748b",
+      },
+      legend: { font: { color: "#e2e8f0" } },
+    };
+  }
+  return {
+    paper_bgcolor: "#ffffff",
+    plot_bgcolor: "#ffffff",
+    font: { color: "#0f172a" },
+    xaxis: {
+      gridcolor: "#e2e8f0",
+      zerolinecolor: "#cbd5f5",
+      linecolor: "#cbd5f5",
+      tickcolor: "#94a3b8",
+    },
+    yaxis: {
+      gridcolor: "#e2e8f0",
+      zerolinecolor: "#cbd5f5",
+      linecolor: "#cbd5f5",
+      tickcolor: "#94a3b8",
+    },
+    legend: { font: { color: "#0f172a" } },
+  };
+}
+
+function getPlotThemeRelayout(theme) {
+  return {
+    paper_bgcolor: theme.paper_bgcolor,
+    plot_bgcolor: theme.plot_bgcolor,
+    "font.color": theme.font.color,
+    "xaxis.gridcolor": theme.xaxis.gridcolor,
+    "xaxis.zerolinecolor": theme.xaxis.zerolinecolor,
+    "xaxis.linecolor": theme.xaxis.linecolor,
+    "xaxis.tickcolor": theme.xaxis.tickcolor,
+    "yaxis.gridcolor": theme.yaxis.gridcolor,
+    "yaxis.zerolinecolor": theme.yaxis.zerolinecolor,
+    "yaxis.linecolor": theme.yaxis.linecolor,
+    "yaxis.tickcolor": theme.yaxis.tickcolor,
+    "legend.font.color": theme.legend.font.color,
+  };
+}
+
+function refreshPlotTheme() {
+  if (!window.Plotly) {
+    return;
+  }
+  const relayout = getPlotThemeRelayout(getPlotThemeLayout());
+  document.querySelectorAll(".plot-area").forEach((plot) => {
+    if (plot.dataset.plotlyInitialized === "true") {
+      Plotly.relayout(plot, relayout);
+    }
+  });
+}
+
 function renderPlotly(plot, traces, layout) {
   if (!window.Plotly) {
     return;
@@ -774,13 +906,18 @@ function renderPlotly(plot, traces, layout) {
     scrollZoom: true,
     displaylogo: false,
   };
+  const theme = getPlotThemeLayout();
   const finalLayout = {
     margin: { l: 64, r: 32, t: 32, b: 56, pad: 8 },
     hovermode: "closest",
-    paper_bgcolor: "white",
-    plot_bgcolor: "white",
+    ...theme,
     ...layout,
   };
+  finalLayout.xaxis = { ...theme.xaxis, ...(layout && layout.xaxis ? layout.xaxis : {}) };
+  finalLayout.yaxis = { ...theme.yaxis, ...(layout && layout.yaxis ? layout.yaxis : {}) };
+  if (layout && layout.legend) {
+    finalLayout.legend = { ...theme.legend, ...layout.legend };
+  }
   if (plot.dataset.plotlyInitialized === "true") {
     Plotly.react(plot, traces, finalLayout, config);
   } else {
@@ -791,11 +928,11 @@ function renderPlotly(plot, traces, layout) {
 
 function createModeSelect(onChange, defaultMode = "lines") {
   const label = document.createElement("label");
-  label.className = "text-xs text-slate-500";
+  label.className = "text-xs text-slate-500 dark:text-slate-400";
   label.textContent = "Style";
   const select = document.createElement("select");
   select.className =
-    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700";
+    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
   [
     { value: "lines", text: "line" },
     { value: "markers", text: "markers" },
@@ -866,7 +1003,8 @@ function clampAllPlotBoxes() {
 
 function renderNumberSeriesChart(list, title) {
   const wrap = document.createElement("div");
-  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+  wrap.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3 dark:border-slate-700/60 dark:bg-slate-900/70";
 
   const controls = document.createElement("div");
   controls.className = "flex flex-wrap items-center gap-3";
@@ -914,7 +1052,8 @@ function renderNumberSeriesChart(list, title) {
 
 function renderObjectListChart(list, numericFields, title, options = {}) {
   const wrap = document.createElement("div");
-  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+  wrap.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3 dark:border-slate-700/60 dark:bg-slate-900/70";
 
   const preferredX = options.xField || null;
   const preferredY = options.yFields || null;
@@ -923,11 +1062,11 @@ function renderObjectListChart(list, numericFields, title, options = {}) {
   controls.className = "flex flex-wrap items-center gap-3";
 
   const xLabel = document.createElement("label");
-  xLabel.className = "text-xs text-slate-500";
+  xLabel.className = "text-xs text-slate-500 dark:text-slate-400";
   xLabel.textContent = "X";
   const xSelect = document.createElement("select");
   xSelect.className =
-    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700";
+    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
   const indexOption = document.createElement("option");
   indexOption.value = "__index__";
   indexOption.textContent = "index";
@@ -951,7 +1090,7 @@ function renderObjectListChart(list, numericFields, title, options = {}) {
   numericFields.forEach((field, idx) => {
     const label = document.createElement("label");
     label.className =
-      "inline-flex items-center gap-2 rounded-full border border-sky-200 bg-white px-3 py-1 text-xs text-slate-600";
+      "inline-flex items-center gap-2 rounded-full border border-sky-200 bg-white px-3 py-1 text-xs text-slate-600 dark:border-slate-700/60 dark:bg-slate-900 dark:text-slate-200";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.value = field;
@@ -1048,7 +1187,7 @@ function renderSelectionView() {
   if (state.loadErrors.length) {
     const errorBlock = document.createElement("div");
     errorBlock.className =
-      "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm text-sky-700";
+      "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm text-sky-700 dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-sky-300";
     state.loadErrors.forEach((item) => {
       const line = document.createElement("div");
       line.textContent = `${item.path}: ${item.error.message}`;
@@ -1123,16 +1262,18 @@ function labelFromValue(value) {
 
 function renderSharedNumberSeriesChart(seriesList, labels, title, options = {}) {
   const wrap = document.createElement("div");
-  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+  wrap.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3 dark:border-slate-700/60 dark:bg-slate-900/70";
 
   const heading = document.createElement("p");
-  heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  heading.className =
+    "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400";
   heading.textContent = title;
   wrap.appendChild(heading);
 
   if (options.missingLabels && options.missingLabels.length) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = `Missing in: ${options.missingLabels.join(", ")}`;
     wrap.appendChild(note);
   }
@@ -1193,16 +1334,18 @@ function unionNumericFields(lists) {
 
 function renderSharedObjectSeriesChart(lists, labels, title, options = {}) {
   const wrap = document.createElement("div");
-  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+  wrap.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3 dark:border-slate-700/60 dark:bg-slate-900/70";
 
   const heading = document.createElement("p");
-  heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  heading.className =
+    "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400";
   heading.textContent = title;
   wrap.appendChild(heading);
 
   if (options.missingLabels && options.missingLabels.length) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = `Missing in: ${options.missingLabels.join(", ")}`;
     wrap.appendChild(note);
   }
@@ -1210,7 +1353,7 @@ function renderSharedObjectSeriesChart(lists, labels, title, options = {}) {
   const numericFields = unionNumericFields(lists);
   if (!numericFields.length) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "No numeric fields available to plot.";
     wrap.appendChild(note);
     return wrap;
@@ -1220,11 +1363,11 @@ function renderSharedObjectSeriesChart(lists, labels, title, options = {}) {
   controls.className = "flex flex-wrap items-center gap-3";
 
   const xLabel = document.createElement("label");
-  xLabel.className = "text-xs text-slate-500";
+  xLabel.className = "text-xs text-slate-500 dark:text-slate-400";
   xLabel.textContent = "X";
   const xSelect = document.createElement("select");
   xSelect.className =
-    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700";
+    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200";
   const indexOption = document.createElement("option");
   indexOption.value = "__index__";
   indexOption.textContent = "index";
@@ -1244,7 +1387,7 @@ function renderSharedObjectSeriesChart(lists, labels, title, options = {}) {
   numericFields.forEach((field, idx) => {
     const label = document.createElement("label");
     label.className =
-      "inline-flex items-center gap-2 rounded-full border border-sky-200 bg-white px-3 py-1 text-xs text-slate-600";
+      "inline-flex items-center gap-2 rounded-full border border-sky-200 bg-white px-3 py-1 text-xs text-slate-600 dark:border-slate-700/60 dark:bg-slate-900 dark:text-slate-200";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.value = field;
@@ -1352,13 +1495,13 @@ function renderComparisonView(paths, payloads) {
 
   const summary = document.createElement("div");
   summary.className =
-    "rounded-xl border border-slate-200/70 bg-white/90 p-3 text-xs text-slate-600";
+    "rounded-xl border border-slate-200/70 bg-white/90 p-3 text-xs text-slate-600 dark:border-slate-700/60 dark:bg-slate-900/80 dark:text-slate-200";
   summary.textContent = `Comparing: ${labels.join(", ")}`;
   wrap.appendChild(summary);
 
   if (!dataList.length) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "No data available for comparison.";
     wrap.appendChild(note);
     return wrap;
@@ -1397,7 +1540,7 @@ function renderComparisonView(paths, payloads) {
   plotSection.className = "space-y-3";
   const plotHeader = document.createElement("h3");
   plotHeader.className =
-    "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+    "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400";
   plotHeader.textContent = "Shared series plots";
   plotSection.appendChild(plotHeader);
 
@@ -1442,7 +1585,7 @@ function renderComparisonView(paths, payloads) {
 
   if (plotCount === 0) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "No shared numeric series found to plot.";
     plotSection.appendChild(note);
   }
@@ -1455,11 +1598,11 @@ function renderComparisonView(paths, payloads) {
   dataList.forEach((data, idx) => {
     const card = document.createElement("div");
     card.className =
-      "rounded-2xl border border-slate-200/70 bg-white/90 p-4 shadow-sm space-y-3";
+      "rounded-2xl border border-slate-200/70 bg-white/90 p-4 shadow-sm space-y-3 dark:border-slate-700/60 dark:bg-slate-900/80";
     const header = document.createElement("div");
     header.className = "flex flex-wrap items-center justify-between gap-2";
     const title = document.createElement("h3");
-    title.className = "text-sm font-semibold text-slate-900";
+    title.className = "text-sm font-semibold text-slate-900 dark:text-slate-100";
     title.textContent = labels[idx];
     title.title = paths[idx];
     header.appendChild(title);
@@ -1467,7 +1610,7 @@ function renderComparisonView(paths, payloads) {
     if (size) {
       const badge = document.createElement("span");
       badge.className =
-        "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700";
+        "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700 dark:bg-sky-900/40 dark:text-sky-200";
       badge.textContent = size;
       header.appendChild(badge);
     }
@@ -1883,7 +2026,7 @@ function renderPivotTable(pivot, format) {
       pivot.rowDims.forEach((label) => {
         const th = document.createElement("th");
         th.className =
-          "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+          "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
         th.textContent = label;
         th.rowSpan = colLevels;
         tr.appendChild(th);
@@ -1894,7 +2037,7 @@ function renderPivotTable(pivot, format) {
     groups.forEach((group) => {
       const th = document.createElement("th");
       th.className =
-        "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+        "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
       th.textContent = group.label || "--";
       th.colSpan = group.span;
       tr.appendChild(th);
@@ -1917,7 +2060,7 @@ function renderPivotTable(pivot, format) {
       }
       const th = document.createElement("th");
       th.className =
-        "border-b border-slate-200/70 px-2 py-2 text-left text-sm font-semibold text-slate-700";
+        "border-b border-slate-200/70 px-2 py-2 text-left text-sm font-semibold text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
       th.textContent = rowLabel[level] || "--";
       th.rowSpan = span;
       tr.appendChild(th);
@@ -1925,7 +2068,8 @@ function renderPivotTable(pivot, format) {
 
     pivot.colLabels.forEach((_, colIdx) => {
       const td = document.createElement("td");
-      td.className = "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700";
+      td.className =
+        "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
       const key = `${rowIdx}|${colIdx}`;
       const cellValue = formatCellValue(pivot.matrix[rowIdx][colIdx]);
       const span = document.createElement("span");
@@ -1950,10 +2094,12 @@ function renderPivotTable(pivot, format) {
 
 function renderPivotPlot(pivot) {
   const wrap = document.createElement("div");
-  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+  wrap.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3 dark:border-slate-700/60 dark:bg-slate-900/70";
 
   const heading = document.createElement("p");
-  heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  heading.className =
+    "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400";
   heading.textContent = "Table plot";
   wrap.appendChild(heading);
 
@@ -1978,7 +2124,7 @@ function renderPivotPlot(pivot) {
 
   if (!traces.length) {
     const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
+    note.className = "text-xs text-slate-500 dark:text-slate-400";
     note.textContent = "No numeric values available for plotting.";
     wrap.appendChild(note);
     return wrap;
@@ -2225,7 +2371,7 @@ function renderDatasetWarnings(warnings) {
   }
   const note = document.createElement("div");
   note.className =
-    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs text-slate-600 space-y-1";
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs text-slate-600 space-y-1 dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-slate-200";
   messages.forEach((message) => {
     const line = document.createElement("div");
     line.textContent = message;
@@ -2408,8 +2554,14 @@ function initTabs() {
     files: document.getElementById("tab-files"),
     tables: document.getElementById("tab-tables"),
   };
-  const activeClasses = ["bg-slate-900", "text-white", "shadow-md"];
-  const inactiveClasses = ["bg-white/90", "text-slate-700"];
+  const sidebar = document.getElementById("file-sidebar");
+  const activeClasses = [
+    "border-sky-500",
+    "text-slate-900",
+    "dark:border-sky-400",
+    "dark:text-slate-100",
+  ];
+  const inactiveClasses = ["border-transparent", "text-slate-500", "dark:text-slate-400"];
 
   function setActive(tabName) {
     buttons.forEach((button) => {
@@ -2424,6 +2576,9 @@ function initTabs() {
       }
       panel.classList.toggle("hidden", name !== tabName);
     });
+    if (sidebar) {
+      sidebar.classList.toggle("hidden", tabName === "tables");
+    }
   }
 
   buttons.forEach((button) => {
@@ -2521,6 +2676,8 @@ function handleFilter(event) {
 }
 
 async function init() {
+  initThemeToggle();
+  initTabs();
   await refreshFileTree();
   document.getElementById("file-filter").addEventListener("input", handleFilter);
   const refreshButton = document.getElementById("refresh-files");
@@ -2549,7 +2706,6 @@ async function init() {
   }
 
   loadTableConfigs();
-  initTabs();
   initLayoutResizeObserver();
 }
 

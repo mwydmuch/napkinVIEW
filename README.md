@@ -1,22 +1,25 @@
 # napkinVIEW
 
-Small local web app for browsing experiment files in this repo. It provides a file explorer with multi-file comparisons (shared plots plus per-file columns), nested object viewer, list plotting, and a table/plot creator with LaTeX export.
+Small, vibe-coded web app for browsing and visualizing results stored as JSON/YAML/TOML files.
+Originally built for browsing experiment results the author likes to use for some research projects.
+
+It implements a file explorer with multi-file comparison (shared plots plus per-file columns), nested object viewer, list plotting, and a table/plot with simple query language and LaTeX output.
 
 ## Run
 
 ```bash
-pip install -r requirements.txt
-python3 server.py
+pip install -e .
+napkinview
 ```
 
 Then open `http://127.0.0.1:8000` in a browser.
 
-The server scans the repo root for supported files (excluding common virtualenv and git folders).
+The server scans the current working directory for supported files (excluding common virtualenv and git folders).
 
 You can point it somewhere else:
 
 ```bash
-python3 server.py --root_dir=/path/to/experiments --port=8000
+napkinview --root_dir=/path/to/experiments --port=8000
 ```
 
 Supported formats: `.json`, `.yml`, `.yaml`, `.toml`.
@@ -54,4 +57,4 @@ Special fields injected into every row:
 - `__index__` index of the item inside its list.
 - `__root__` reference to the source file root (use `__root__.key` paths).
 
-Saved configurations are stored in `.napkinview` at the project root and can be reloaded from the UI.
+Saved configurations are stored in `.napkinview` under the configured root directory and can be reloaded from the UI.

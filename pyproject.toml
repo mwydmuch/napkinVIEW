@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=67"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "napkinview"
+description = "Small, vibe-coded web app for browsing and visualizing JSON/YAML/TOML files."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {file = "LICENSE"}
+dependencies = [
+  "fire>=0.5",
+  "pyyaml>=6.0",
+  "tomli>=2.0; python_version < '3.11'",
+]
+keywords = ["json", "yaml", "toml", "webapp", "results visualization"]
+dynamic = ["version"]
+
+[project.scripts]
+napkinview = "napkinview:main"
+
+[tool.setuptools]
+packages = ["napkinview"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+napkinview = ["public/*"]
