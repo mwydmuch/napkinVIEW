@@ -1,0 +1,30 @@
+{
+  "experiment": "demo-json",
+  "dataset": "synthetic",
+  "notes": "Sample data for the visualizer.",
+  "config": {
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "scheduler": "cosine"
+  },
+  "metrics": [
+    {"epoch": 1, "train_loss": 0.82, "val_loss": 0.78, "val_acc": 0.61},
+    {"epoch": 2, "train_loss": 0.72, "val_loss": 0.69, "val_acc": 0.66},
+    {"epoch": 3, "train_loss": 0.64, "val_loss": 0.62, "val_acc": 0.7},
+    {"epoch": 4, "train_loss": 0.58, "val_loss": 0.6, "val_acc": 0.73}
+  ],
+  "loss_curve": [0.82, 0.74, 0.69, 0.63, 0.6],
+  "timings": [
+    {"step": 1, "time_ms": 132.5},
+    {"step": 2, "time_ms": 128.8},
+    {"step": 3, "time_ms": 127.1}
+  ],
+  "tags": ["baseline", "demo"],
+  "nested": {
+    "phase": {
+      "start": "2024-01-10",
+      "end": "2024-01-10"
+    }
+  }
+}

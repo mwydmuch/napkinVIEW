@@ -1,0 +1,30 @@
+experiment: demo-yaml
+dataset: synthetic
+notes: "YAML example with nested structures."
+config:
+  batch_size: 32
+  learning_rate: 0.0005
+  scheduler: cosine
+  seed: 13
+epochs:
+  - epoch: 1
+    f1: 0.62
+    jaccard: 0.51
+  - epoch: 2
+    f1: 0.68
+    jaccard: 0.57
+  - epoch: 3
+    f1: 0.7
+    jaccard: 0.6
+losses:
+  - 0.91
+  - 0.79
+  - 0.72
+  - 0.68
+sweep:
+  - lr: 0.001
+    macro_f1: 0.62
+  - lr: 0.0005
+    macro_f1: 0.66
+  - lr: 0.0001
+    macro_f1: 0.64
