@@ -105,7 +105,7 @@
 
     <main class="mt-4 flex flex-col gap-6 lg:flex-row">
       <aside class="lg:sticky lg:top-6 lg:self-start lg:flex-none">
-        <div class="lg:max-w-[520px] lg:min-w-[220px] lg:resize-x lg:overflow-auto lg:w-[280px]">
+        <div id="file-panel-resizer" class="lg:max-w-[520px] lg:min-w-[220px] lg:resize-x lg:overflow-auto lg:w-[280px]">
           <div class="rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-md">
           <div class="flex items-center justify-between gap-3">
             <div>
@@ -120,7 +120,7 @@
         </div>
       </aside>
 
-      <section class="flex-1 space-y-6">
+      <section id="main-panel" class="flex-1 min-w-0 space-y-6">
         <div class="rounded-2xl border border-slate-200/70 bg-white/90 p-2 shadow-md">
           <div class="flex flex-wrap gap-2" id="tab-bar">
             <button class="tab-button rounded-xl px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md" type="button" data-tab="files">File explorar</button>

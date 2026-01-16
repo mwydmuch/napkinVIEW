@@ -10,13 +10,14 @@ const state = {
 };
 
 const palette = [
-  "#2563eb",
   "#0ea5e9",
-  "#38bdf8",
   "#14b8a6",
+  "#22c55e",
+  "#f59e0b",
+  "#f97316",
+  "#f43f5e",
   "#64748b",
-  "#1e40af",
-  "#94a3b8",
+  "#0f766e",
 ];
 
 const guessXKeys = [
@@ -459,17 +460,42 @@ function renderObject(obj, title, options = {}) {
     block.appendChild(heading);
   }
 
-  const entries = Object.entries(obj);
-  const scalarEntries = entries.filter(([, value]) => isScalar(value));
+  let entries = [];
+  if (options.keyOrder && options.keyOrder.length) {
+    const missingLabel = options.missingLabel || "(missing)";
+    const keyTypes = options.keyTypes || {};
+    entries = options.keyOrder.map((key) => {
+      const hasKey = Object.prototype.hasOwnProperty.call(obj, key);
+      const value = hasKey ? obj[key] : missingLabel;
+      const expectedComplex = keyTypes[key] === "complex";
+      return { key, value, expectedComplex };
+    });
+  } else {
+    entries = Object.entries(obj).map(([key, value]) => ({
+      key,
+      value,
+      expectedComplex: false,
+    }));
+  }
+  const scalarEntries = entries.filter(
+    (entry) => isScalar(entry.value) && !entry.expectedComplex
+  );
   if (scalarEntries.length) {
-    block.appendChild(renderScalarGrid(scalarEntries));
+    block.appendChild(
+      renderScalarGrid(scalarEntries.map((entry) => [entry.key, entry.value]))
+    );
   }
 
-  entries.forEach(([key, value]) => {
-    if (isScalar(value)) {
+  const nestedOptions = { ...options };
+  delete nestedOptions.keyOrder;
+  delete nestedOptions.keyTypes;
+  delete nestedOptions.missingLabel;
+
+  entries.forEach((entry) => {
+    if (isScalar(entry.value) && !entry.expectedComplex) {
       return;
     }
-    block.appendChild(renderValue(value, key, options));
+    block.appendChild(renderValue(entry.value, entry.key, nestedOptions));
   });
 
   return block;
@@ -713,6 +739,8 @@ function createPlotBox() {
   box.style.height = "340px";
   box.style.minHeight = "260px";
   box.style.width = "100%";
+  box.style.maxWidth = "100%";
+  box.style.boxSizing = "border-box";
 
   const plot = document.createElement("div");
   plot.className = "plot-area h-full w-full";
@@ -727,6 +755,7 @@ function attachPlotResizeObserver(plot, box) {
     return;
   }
   const observer = new ResizeObserver(() => {
+    clampPlotBoxToMain(box);
     if (window.Plotly && plot.dataset.plotlyInitialized === "true") {
       Plotly.Plots.resize(plot);
     }
@@ -793,6 +822,45 @@ function resizePlotlyIn(container) {
     if (plot.dataset.plotlyInitialized === "true") {
       Plotly.Plots.resize(plot);
     }
+  });
+}
+
+function getMainPanelMaxWidth(box) {
+  const panel = document.getElementById("main-panel");
+  if (!panel) {
+    return null;
+  }
+  const panelWidth = panel.clientWidth || null;
+  if (!panelWidth) {
+    return null;
+  }
+  const parentWidth = box && box.parentElement ? box.parentElement.clientWidth : null;
+  if (parentWidth && parentWidth > 0) {
+    return Math.min(panelWidth, parentWidth);
+  }
+  return panelWidth;
+}
+
+function clampPlotBoxToMain(box) {
+  const maxWidth = getMainPanelMaxWidth(box);
+  if (!box || !maxWidth) {
+    return;
+  }
+  const rect = box.getBoundingClientRect();
+  if (rect.width > maxWidth + 1) {
+    box.style.width = "100%";
+  }
+  box.style.maxWidth = "100%";
+  box.style.boxSizing = "border-box";
+}
+
+function clampAllPlotBoxes() {
+  const panel = document.getElementById("main-panel");
+  if (!panel) {
+    return;
+  }
+  panel.querySelectorAll(".plot-box").forEach((box) => {
+    clampPlotBoxToMain(box);
   });
 }
 
@@ -1296,13 +1364,34 @@ function renderComparisonView(paths, payloads) {
     return wrap;
   }
 
-  const allKeys = new Set();
-  dataList.forEach((data) => {
-    if (isPlainObject(data)) {
-      Object.keys(data).forEach((key) => allKeys.add(key));
+  const orderedKeys = [];
+  const seenKeys = new Set();
+  const keyTypes = {};
+
+  const addKey = (key, value) => {
+    if (seenKeys.has(key)) {
+      return;
     }
+    seenKeys.add(key);
+    orderedKeys.push(key);
+    keyTypes[key] = isScalar(value) ? "scalar" : "complex";
+  };
+
+  if (isPlainObject(dataList[0])) {
+    Object.keys(dataList[0]).forEach((key) => {
+      addKey(key, dataList[0][key]);
+    });
+  }
+  dataList.forEach((data) => {
+    if (!isPlainObject(data)) {
+      return;
+    }
+    Object.keys(data).forEach((key) => {
+      if (!seenKeys.has(key)) {
+        addKey(key, data[key]);
+      }
+    });
   });
-  const unionKeys = Array.from(allKeys);
 
   const plotSection = document.createElement("div");
   plotSection.className = "space-y-3";
@@ -1313,7 +1402,7 @@ function renderComparisonView(paths, payloads) {
   plotSection.appendChild(plotHeader);
 
   let plotCount = 0;
-  unionKeys.forEach((key) => {
+  orderedKeys.forEach((key) => {
     const values = dataList.map((item) =>
       isPlainObject(item) ? item[key] : undefined
     );
@@ -1384,19 +1473,13 @@ function renderComparisonView(paths, payloads) {
     }
     card.appendChild(header);
 
-    if (unionKeys.length) {
-      const missing = isPlainObject(data)
-        ? unionKeys.filter((key) => !(key in data))
-        : unionKeys.slice();
-      if (missing.length) {
-        const note = document.createElement("p");
-        note.className = "text-xs text-slate-500";
-        note.textContent = `Missing keys: ${missing.join(", ")}`;
-        card.appendChild(note);
-      }
+    const options = { showCharts: false };
+    if (isPlainObject(data) && orderedKeys.length) {
+      options.keyOrder = orderedKeys;
+      options.keyTypes = keyTypes;
+      options.missingLabel = "(missing)";
     }
-
-    card.appendChild(renderValue(data, null, { showCharts: false }));
+    card.appendChild(renderValue(data, null, options));
     columns.appendChild(card);
   });
 
@@ -2350,6 +2433,36 @@ function initTabs() {
   setActive("files");
 }
 
+function initLayoutResizeObserver() {
+  if (!window.ResizeObserver) {
+    return;
+  }
+  const targets = [
+    document.getElementById("file-panel-resizer"),
+    document.getElementById("main-panel"),
+  ].filter(Boolean);
+  if (!targets.length) {
+    return;
+  }
+  let pending = false;
+  const observer = new ResizeObserver(() => {
+    if (pending) {
+      return;
+    }
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      clampAllPlotBoxes();
+      resizePlotlyIn(document);
+      setTimeout(() => {
+        clampAllPlotBoxes();
+        resizePlotlyIn(document);
+      }, 80);
+    });
+  });
+  targets.forEach((target) => observer.observe(target));
+}
+
 async function refreshFileTree() {
   const button = document.getElementById("refresh-files");
   const originalLabel = button ? button.textContent : "";
@@ -2437,6 +2550,7 @@ async function init() {
 
   loadTableConfigs();
   initTabs();
+  initLayoutResizeObserver();
 }
 
 init();
