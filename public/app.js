@@ -1,7 +1,12 @@
 const state = {
   tree: null,
+  selectedPaths: [],
+  activePath: null,
   currentPath: null,
   currentData: null,
+  fileCache: new Map(),
+  flatFiles: [],
+  loadErrors: [],
 };
 
 const palette = [
@@ -27,8 +32,8 @@ const guessXKeys = [
 ];
 
 const PREVIEW_ROWS = 25;
-const MAX_QUERY_ROWS = 200;
-const ACTIVE_FILE_CLASSES = ["bg-sky-200/80", "text-slate-900", "font-semibold"];
+const SELECTED_FILE_CLASSES = ["bg-sky-200/80", "text-slate-900", "font-semibold"];
+const ACTIVE_FILE_CLASSES = ["ring-2", "ring-sky-300"];
 
 function isScalar(value) {
   return value === null || typeof value !== "object";
@@ -102,8 +107,14 @@ function describeData(data) {
   return `Top-level value (${typeof data})`;
 }
 
-async function fetchJSON(url) {
-  const response = await fetch(url);
+async function fetchJSON(url, options = {}) {
+  const response = await fetch(url, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     const message = error.error || response.statusText;
@@ -137,74 +148,189 @@ function buildTree(node, isRoot = false) {
     return details;
   }
 
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className =
-    "file-item w-full rounded-xl px-3 py-1.5 text-left text-sm text-slate-700 transition hover:bg-sky-100/70";
-  button.textContent = node.name;
-  button.dataset.path = node.path;
-  button.addEventListener("click", () => selectFile(node.path, button));
-  return button;
-}
+  const row = document.createElement("div");
+  row.className =
+    "file-item flex min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm text-slate-700 transition hover:bg-sky-100/70";
+  row.dataset.path = node.path;
 
-function setActiveFile(button) {
-  document.querySelectorAll(".file-item").forEach((item) => {
-    item.classList.remove(...ACTIVE_FILE_CLASSES);
+  const labelButton = document.createElement("button");
+  labelButton.type = "button";
+  labelButton.className = "flex-1 min-w-0 truncate text-left";
+  labelButton.textContent = node.name;
+  labelButton.title = node.name;
+
+  const addButton = document.createElement("button");
+  addButton.type = "button";
+  addButton.className =
+    "add-file-button flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-white text-xs font-semibold text-sky-600 transition hover:bg-sky-100/70";
+  addButton.textContent = "+";
+  addButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleSelection(node.path, { makeActive: false });
   });
-  if (button) {
-    button.classList.add(...ACTIVE_FILE_CLASSES);
-  }
+
+  row.addEventListener("click", (event) => handleFileClick(event, node.path));
+
+  row.appendChild(labelButton);
+  row.appendChild(addButton);
+  return row;
 }
 
-async function selectFile(path, button) {
-  if (state.currentPath === path) {
+function handleFileClick(event, path) {
+  if (event.metaKey || event.ctrlKey) {
+    toggleSelection(path, { makeActive: true });
     return;
   }
-  setActiveFile(button);
-  const fileTitle = document.getElementById("file-title");
-  const fileMeta = document.getElementById("file-meta");
-  const fileSize = document.getElementById("file-size");
-  const fileLoading = document.getElementById("file-loading");
-  const viewer = document.getElementById("viewer");
+  applySelection([path], path);
+}
 
-  fileTitle.textContent = path;
-  fileMeta.textContent = "Loading data...";
-  fileSize.textContent = "";
-  fileSize.classList.add("hidden");
-  const loadingStart = performance.now();
-  if (fileLoading) {
-    fileLoading.classList.remove("hidden");
-  }
-  viewer.innerHTML = "";
-
-  try {
-    const payload = await fetchJSON(`/api/file?path=${encodeURIComponent(path)}`);
-    state.currentPath = path;
-    state.currentData = payload.data;
-
-    fileMeta.textContent = describeData(payload.data);
-    if (payload.size) {
-      fileSize.textContent = formatBytes(payload.size);
-      fileSize.classList.remove("hidden");
+function normalizeSelection(paths) {
+  const seen = new Set();
+  const result = [];
+  paths.forEach((path) => {
+    if (!path || seen.has(path)) {
+      return;
     }
+    seen.add(path);
+    result.push(path);
+  });
+  return result;
+}
 
-    viewer.appendChild(renderValue(payload.data, null));
-  } catch (error) {
-    fileMeta.textContent = "Unable to load data";
-    viewer.textContent = error.message;
+function sameSelection(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function updateFileSelectionUI() {
+  document.querySelectorAll(".file-item").forEach((item) => {
+    const path = item.dataset.path;
+    const isSelected = state.selectedPaths.includes(path);
+    const isActive = state.activePath === path;
+    item.classList.remove(...SELECTED_FILE_CLASSES, ...ACTIVE_FILE_CLASSES);
+    if (isSelected) {
+      item.classList.add(...SELECTED_FILE_CLASSES);
+    }
+    if (isActive) {
+      item.classList.add(...ACTIVE_FILE_CLASSES);
+    }
+    const toggle = item.querySelector(".add-file-button");
+    if (toggle) {
+      toggle.textContent = isSelected ? "-" : "+";
+    }
+  });
+}
+
+async function withLoading(spinnerEl, action) {
+  const loadingStart = performance.now();
+  if (spinnerEl) {
+    spinnerEl.classList.remove("hidden");
+  }
+  try {
+    return await action();
   } finally {
-    if (fileLoading) {
+    if (spinnerEl) {
       const elapsed = performance.now() - loadingStart;
       const minDuration = 300;
       if (elapsed < minDuration) {
         setTimeout(() => {
-          fileLoading.classList.add("hidden");
+          spinnerEl.classList.add("hidden");
         }, minDuration - elapsed);
       } else {
-        fileLoading.classList.add("hidden");
+        spinnerEl.classList.add("hidden");
       }
     }
   }
+}
+
+async function loadFileData(path) {
+  if (state.fileCache.has(path)) {
+    return state.fileCache.get(path);
+  }
+  const payload = await fetchJSON(`/api/file?path=${encodeURIComponent(path)}`);
+  state.fileCache.set(path, payload);
+  return payload;
+}
+
+async function ensureFilesLoaded(paths) {
+  const missing = paths.filter((path) => !state.fileCache.has(path));
+  if (!missing.length) {
+    return [];
+  }
+  const errors = [];
+  await Promise.all(
+    missing.map(async (path) => {
+      try {
+        await loadFileData(path);
+      } catch (error) {
+        errors.push({ path, error });
+      }
+    })
+  );
+  return errors;
+}
+
+async function applySelection(paths, activePath, options = {}) {
+  const normalized = normalizeSelection(paths);
+  const nextActive =
+    activePath && normalized.includes(activePath) ? activePath : normalized[0] || null;
+  if (
+    !options.force &&
+    sameSelection(state.selectedPaths, normalized) &&
+    state.activePath === nextActive
+  ) {
+    return;
+  }
+  state.selectedPaths = normalized;
+  state.activePath = nextActive;
+  updateFileSelectionUI();
+  state.loadErrors = [];
+
+  const fileMeta = document.getElementById("file-meta");
+  const viewer = document.getElementById("viewer");
+  if (viewer) {
+    viewer.innerHTML = "";
+  }
+
+  if (!normalized.length) {
+    renderSelectionView();
+    return;
+  }
+
+  if (fileMeta) {
+    fileMeta.textContent = "Loading data...";
+  }
+
+  const spinner = document.getElementById("file-loading");
+  await withLoading(spinner, async () => {
+    state.loadErrors = await ensureFilesLoaded(normalized);
+  });
+
+  if (state.loadErrors.length) {
+    const failed = new Set(state.loadErrors.map((item) => item.path));
+    state.selectedPaths = state.selectedPaths.filter((path) => !failed.has(path));
+    if (failed.has(state.activePath)) {
+      state.activePath = state.selectedPaths[0] || null;
+    }
+    updateFileSelectionUI();
+  }
+
+  renderSelectionView();
+}
+
+function toggleSelection(path, { makeActive = true } = {}) {
+  const next = state.selectedPaths.includes(path)
+    ? state.selectedPaths.filter((item) => item !== path)
+    : [...state.selectedPaths, path];
+  const nextActive = makeActive ? path : state.activePath;
+  applySelection(next, nextActive);
 }
 
 function detectListType(list) {
@@ -299,12 +425,12 @@ function renderScalarGrid(entries) {
   return grid;
 }
 
-function renderValue(value, title) {
+function renderValue(value, title, options = {}) {
   if (Array.isArray(value)) {
-    return renderList(value, title || "list");
+    return renderList(value, title || "list", options);
   }
   if (isPlainObject(value)) {
-    return renderObject(value, title);
+    return renderObject(value, title, options);
   }
 
   const block = document.createElement("div");
@@ -321,7 +447,7 @@ function renderValue(value, title) {
   return block;
 }
 
-function renderObject(obj, title) {
+function renderObject(obj, title, options = {}) {
   const block = document.createElement("div");
   block.className =
     "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm space-y-3";
@@ -343,13 +469,13 @@ function renderObject(obj, title) {
     if (isScalar(value)) {
       return;
     }
-    block.appendChild(renderValue(value, key));
+    block.appendChild(renderValue(value, key, options));
   });
 
   return block;
 }
 
-function renderList(list, title) {
+function renderList(list, title, options = {}) {
   const wrapper = document.createElement("details");
   const type = detectListType(list);
   wrapper.className = "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm";
@@ -395,11 +521,15 @@ function renderList(list, title) {
       )} mean ${formatNumber(stats.mean)}`;
       meta.appendChild(statsBadge);
     }
-    body.appendChild(renderNumberSeriesChart(list, title));
+    if (options.showCharts === false) {
+      body.appendChild(renderScalarList(list));
+    } else {
+      body.appendChild(renderNumberSeriesChart(list, title));
+    }
   } else if (type === "scalar") {
     body.appendChild(renderScalarList(list));
   } else if (type === "object") {
-    body.appendChild(renderObjectList(list, title));
+    body.appendChild(renderObjectList(list, title, options));
   } else if (type === "array") {
     body.appendChild(renderArrayTable(list));
   } else {
@@ -505,14 +635,14 @@ function renderArrayTable(list) {
   return wrap;
 }
 
-function renderObjectList(list, title) {
+function renderObjectList(list, title, options = {}) {
   const wrap = document.createElement("div");
   wrap.className = "space-y-3";
 
   const keys = collectKeys(list);
   const numericFields = collectNumericFields(list);
 
-  if (numericFields.length) {
+  if (numericFields.length && options.showCharts !== false) {
     wrap.appendChild(renderObjectListChart(list, numericFields, title));
   }
 
@@ -837,6 +967,444 @@ function renderObjectListChart(list, numericFields, title, options = {}) {
   return wrap;
 }
 
+function renderSelectionView() {
+  const fileTitle = document.getElementById("file-title");
+  const fileMeta = document.getElementById("file-meta");
+  const fileSize = document.getElementById("file-size");
+  const viewer = document.getElementById("viewer");
+  if (!viewer) {
+    return;
+  }
+  viewer.innerHTML = "";
+
+  if (state.loadErrors.length) {
+    const errorBlock = document.createElement("div");
+    errorBlock.className =
+      "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm text-sky-700";
+    state.loadErrors.forEach((item) => {
+      const line = document.createElement("div");
+      line.textContent = `${item.path}: ${item.error.message}`;
+      errorBlock.appendChild(line);
+    });
+    viewer.appendChild(errorBlock);
+  }
+
+  if (!state.selectedPaths.length) {
+    if (fileTitle) {
+      fileTitle.textContent = "Select a file";
+    }
+    if (fileMeta) {
+      fileMeta.textContent = "Pick one or more files to render their structure.";
+    }
+    if (fileSize) {
+      fileSize.classList.add("hidden");
+    }
+    state.currentPath = null;
+    state.currentData = null;
+    return;
+  }
+
+  if (state.activePath && state.fileCache.has(state.activePath)) {
+    const activePayload = state.fileCache.get(state.activePath);
+    state.currentPath = state.activePath;
+    state.currentData = activePayload.data;
+  }
+
+  if (state.selectedPaths.length === 1) {
+    const path = state.selectedPaths[0];
+    const payload = state.fileCache.get(path);
+    if (fileTitle) {
+      fileTitle.textContent = path;
+    }
+    if (fileMeta) {
+      fileMeta.textContent = describeData(payload.data);
+    }
+    if (fileSize) {
+      if (payload.size) {
+        fileSize.textContent = formatBytes(payload.size);
+        fileSize.classList.remove("hidden");
+      } else {
+        fileSize.classList.add("hidden");
+      }
+    }
+    viewer.appendChild(renderValue(payload.data, null));
+    return;
+  }
+
+  if (fileTitle) {
+    fileTitle.textContent = `Comparison (${state.selectedPaths.length} files)`;
+  }
+  if (fileMeta) {
+    fileMeta.textContent = `Showing per-file views with shared plots across ${state.selectedPaths.length} files.`;
+  }
+  if (fileSize) {
+    fileSize.classList.add("hidden");
+  }
+
+  const payloads = state.selectedPaths
+    .map((path) => state.fileCache.get(path) || { path, size: null, data: null });
+  viewer.appendChild(renderComparisonView(state.selectedPaths, payloads));
+}
+
+function labelFromValue(value) {
+  if (value === undefined || value === null) {
+    return "(missing)";
+  }
+  return formatValue(value);
+}
+
+function renderSharedNumberSeriesChart(seriesList, labels, title, options = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+
+  const heading = document.createElement("p");
+  heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  heading.textContent = title;
+  wrap.appendChild(heading);
+
+  if (options.missingLabels && options.missingLabels.length) {
+    const note = document.createElement("p");
+    note.className = "text-xs text-slate-500";
+    note.textContent = `Missing in: ${options.missingLabels.join(", ")}`;
+    wrap.appendChild(note);
+  }
+
+  const controls = document.createElement("div");
+  controls.className = "flex flex-wrap items-center gap-3";
+  const { label: modeLabel, select: modeSelect } = createModeSelect(renderChart);
+  controls.appendChild(modeLabel);
+  wrap.appendChild(controls);
+
+  const { box, plot } = createPlotBox();
+  wrap.appendChild(box);
+
+  if (!ensurePlotly(wrap)) {
+    return wrap;
+  }
+
+  function renderChart() {
+    const mode = modeSelect.value;
+    const traces = seriesList
+      .map((series, idx) => {
+        if (!series || !series.length) {
+          return null;
+        }
+        return {
+          x: series.map((_, i) => i),
+          y: series.map((value) => (Number.isFinite(value) ? value : null)),
+          type: "scatter",
+          mode,
+          name: labels[idx],
+          line: { color: palette[idx % palette.length] },
+          marker: { color: palette[idx % palette.length], size: 6 },
+        };
+      })
+      .filter(Boolean);
+    if (!traces.length) {
+      return;
+    }
+    renderPlotly(plot, traces, {
+      xaxis: { title: "index", automargin: true, showticklabels: true },
+      yaxis: { title, automargin: true, showticklabels: true },
+      showlegend: true,
+    });
+  }
+
+  renderChart();
+  attachPlotResizeObserver(plot, box);
+  return wrap;
+}
+
+function unionNumericFields(lists) {
+  const fields = new Set();
+  lists.forEach((list) => {
+    collectNumericFields(list).forEach((field) => fields.add(field));
+  });
+  return Array.from(fields);
+}
+
+function renderSharedObjectSeriesChart(lists, labels, title, options = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+
+  const heading = document.createElement("p");
+  heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  heading.textContent = title;
+  wrap.appendChild(heading);
+
+  if (options.missingLabels && options.missingLabels.length) {
+    const note = document.createElement("p");
+    note.className = "text-xs text-slate-500";
+    note.textContent = `Missing in: ${options.missingLabels.join(", ")}`;
+    wrap.appendChild(note);
+  }
+
+  const numericFields = unionNumericFields(lists);
+  if (!numericFields.length) {
+    const note = document.createElement("p");
+    note.className = "text-xs text-slate-500";
+    note.textContent = "No numeric fields available to plot.";
+    wrap.appendChild(note);
+    return wrap;
+  }
+
+  const controls = document.createElement("div");
+  controls.className = "flex flex-wrap items-center gap-3";
+
+  const xLabel = document.createElement("label");
+  xLabel.className = "text-xs text-slate-500";
+  xLabel.textContent = "X";
+  const xSelect = document.createElement("select");
+  xSelect.className =
+    "ml-2 rounded-lg border border-sky-200 bg-white px-2 py-1 text-sm text-slate-700";
+  const indexOption = document.createElement("option");
+  indexOption.value = "__index__";
+  indexOption.textContent = "index";
+  xSelect.appendChild(indexOption);
+  numericFields.forEach((field) => {
+    const option = document.createElement("option");
+    option.value = field;
+    option.textContent = field;
+    xSelect.appendChild(option);
+  });
+  xLabel.appendChild(xSelect);
+  controls.appendChild(xLabel);
+
+  const yWrap = document.createElement("div");
+  yWrap.className = "flex flex-wrap gap-2";
+
+  numericFields.forEach((field, idx) => {
+    const label = document.createElement("label");
+    label.className =
+      "inline-flex items-center gap-2 rounded-full border border-sky-200 bg-white px-3 py-1 text-xs text-slate-600";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = field;
+    checkbox.checked = idx === 0;
+    label.appendChild(checkbox);
+    label.appendChild(document.createTextNode(field));
+    yWrap.appendChild(label);
+  });
+
+  controls.appendChild(yWrap);
+
+  const { label: modeLabel, select: modeSelect } = createModeSelect(renderChart);
+  controls.appendChild(modeLabel);
+  wrap.appendChild(controls);
+
+  const { box, plot } = createPlotBox();
+  wrap.appendChild(box);
+
+  if (!ensurePlotly(wrap)) {
+    return wrap;
+  }
+
+  const sampleList = lists.find((list) => list.length) || lists[0];
+  const guessed = sampleList ? guessXField(sampleList, numericFields) : null;
+  if (guessed) {
+    xSelect.value = guessed;
+  }
+
+  const dashStyles = ["solid", "dash", "dot", "dashdot"];
+
+  function renderChart() {
+    const xField = xSelect.value;
+    const selected = Array.from(yWrap.querySelectorAll("input:checked")).map(
+      (input) => input.value
+    );
+    if (!selected.length) {
+      return;
+    }
+    const mode = modeSelect.value;
+    const traces = [];
+
+    selected.forEach((field, fieldIdx) => {
+      lists.forEach((list, idx) => {
+        if (!list.length) {
+          return;
+        }
+        const xValues = list.map((item, index) => {
+          const raw = xField === "__index__" ? index : item[xField];
+          return Number.isFinite(raw) ? raw : null;
+        });
+        const yValues = list.map((item) =>
+          Number.isFinite(item[field]) ? item[field] : null
+        );
+        if (!yValues.some((value) => Number.isFinite(value))) {
+          return;
+        }
+        traces.push({
+          x: xValues,
+          y: yValues,
+          type: "scatter",
+          mode,
+          name: `${labels[idx]} - ${field}`,
+          line: {
+            color: palette[idx % palette.length],
+            dash: dashStyles[fieldIdx % dashStyles.length],
+          },
+          marker: { color: palette[idx % palette.length], size: 6 },
+        });
+      });
+    });
+
+    if (!traces.length) {
+      return;
+    }
+
+    renderPlotly(plot, traces, {
+      xaxis: {
+        title: xField === "__index__" ? "index" : xField,
+        automargin: true,
+        showticklabels: true,
+      },
+      yaxis: { title: "value", automargin: true, showticklabels: true },
+      showlegend: traces.length > 1,
+    });
+  }
+
+  xSelect.addEventListener("change", renderChart);
+  yWrap.addEventListener("change", renderChart);
+  renderChart();
+  attachPlotResizeObserver(plot, box);
+
+  return wrap;
+}
+
+function renderComparisonView(paths, payloads) {
+  const wrap = document.createElement("div");
+  wrap.className = "space-y-4";
+
+  const baseLabels = paths.map((path) => path.split("/").pop());
+  const duplicate = baseLabels.some(
+    (label, idx) => baseLabels.indexOf(label) !== idx
+  );
+  const labels = duplicate ? paths.slice() : baseLabels;
+  const dataList = payloads.map((payload) => payload.data);
+
+  const summary = document.createElement("div");
+  summary.className =
+    "rounded-xl border border-slate-200/70 bg-white/90 p-3 text-xs text-slate-600";
+  summary.textContent = `Comparing: ${labels.join(", ")}`;
+  wrap.appendChild(summary);
+
+  if (!dataList.length) {
+    const note = document.createElement("p");
+    note.className = "text-xs text-slate-500";
+    note.textContent = "No data available for comparison.";
+    wrap.appendChild(note);
+    return wrap;
+  }
+
+  const allKeys = new Set();
+  dataList.forEach((data) => {
+    if (isPlainObject(data)) {
+      Object.keys(data).forEach((key) => allKeys.add(key));
+    }
+  });
+  const unionKeys = Array.from(allKeys);
+
+  const plotSection = document.createElement("div");
+  plotSection.className = "space-y-3";
+  const plotHeader = document.createElement("h3");
+  plotHeader.className =
+    "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  plotHeader.textContent = "Shared series plots";
+  plotSection.appendChild(plotHeader);
+
+  let plotCount = 0;
+  unionKeys.forEach((key) => {
+    const values = dataList.map((item) =>
+      isPlainObject(item) ? item[key] : undefined
+    );
+    const listTypes = values.map((value) =>
+      Array.isArray(value) ? detectListType(value) : "none"
+    );
+    const hasNumber = listTypes.includes("number");
+    const hasObject = listTypes.includes("object");
+    const allNumber = hasNumber &&
+      !hasObject &&
+      listTypes.every((type) => type === "number" || type === "empty" || type === "none");
+    const allObject = hasObject &&
+      !hasNumber &&
+      listTypes.every((type) => type === "object" || type === "empty" || type === "none");
+    const missingLabels = listTypes
+      .map((type, idx) => (type === "none" ? labels[idx] : null))
+      .filter(Boolean);
+    const normalizedLists = values.map((value) =>
+      Array.isArray(value) ? value : []
+    );
+    if (allNumber) {
+      plotSection.appendChild(
+        renderSharedNumberSeriesChart(normalizedLists, labels, key, {
+          missingLabels,
+        })
+      );
+      plotCount += 1;
+    } else if (allObject) {
+      plotSection.appendChild(
+        renderSharedObjectSeriesChart(normalizedLists, labels, key, {
+          missingLabels,
+        })
+      );
+      plotCount += 1;
+    }
+  });
+
+  if (plotCount === 0) {
+    const note = document.createElement("p");
+    note.className = "text-xs text-slate-500";
+    note.textContent = "No shared numeric series found to plot.";
+    plotSection.appendChild(note);
+  }
+
+  wrap.appendChild(plotSection);
+
+  const columns = document.createElement("div");
+  columns.className = "grid gap-4 lg:grid-cols-2 xl:grid-cols-3";
+
+  dataList.forEach((data, idx) => {
+    const card = document.createElement("div");
+    card.className =
+      "rounded-2xl border border-slate-200/70 bg-white/90 p-4 shadow-sm space-y-3";
+    const header = document.createElement("div");
+    header.className = "flex flex-wrap items-center justify-between gap-2";
+    const title = document.createElement("h3");
+    title.className = "text-sm font-semibold text-slate-900";
+    title.textContent = labels[idx];
+    title.title = paths[idx];
+    header.appendChild(title);
+    const size = payloads[idx] && payloads[idx].size ? formatBytes(payloads[idx].size) : "";
+    if (size) {
+      const badge = document.createElement("span");
+      badge.className =
+        "rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-700";
+      badge.textContent = size;
+      header.appendChild(badge);
+    }
+    card.appendChild(header);
+
+    if (unionKeys.length) {
+      const missing = isPlainObject(data)
+        ? unionKeys.filter((key) => !(key in data))
+        : unionKeys.slice();
+      if (missing.length) {
+        const note = document.createElement("p");
+        note.className = "text-xs text-slate-500";
+        note.textContent = `Missing keys: ${missing.join(", ")}`;
+        card.appendChild(note);
+      }
+    }
+
+    card.appendChild(renderValue(data, null, { showCharts: false }));
+    columns.appendChild(card);
+  });
+
+  wrap.appendChild(columns);
+
+  return wrap;
+}
+
 function getByPath(data, path) {
   const trimmed = path.trim();
   if (!trimmed || trimmed === ".") {
@@ -860,131 +1428,963 @@ function getByPath(data, path) {
   return current;
 }
 
-function parseQuery(text) {
-  const [pathPart, rest] = text.split("|");
-  const path = (pathPart || "").trim() || ".";
-  const args = {};
-  if (rest) {
-    rest
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .forEach((token) => {
-        const eq = token.indexOf("=");
-        if (eq === -1) {
-          return;
-        }
-        const key = token.slice(0, eq).trim();
-        const value = token.slice(eq + 1).trim();
-        args[key] = value;
-      });
-  }
-  const yFields = args.y ? args.y.split(",").map((v) => v.trim()) : [];
-  return { path, x: args.x, y: yFields.filter(Boolean) };
+const TABLE_DEFAULT_QUERY = [
+  "path=metrics",
+  "rows=epoch",
+  "cols=__file_name__",
+  "values=train_loss,val_loss",
+  "agg=mean",
+  "format.bold=min",
+  "format.italic=max",
+  "format.scope=column",
+].join("\n");
+
+const AGGREGATORS = {
+  mean: (values) => {
+    if (!values.length) {
+      return null;
+    }
+    const sum = values.reduce((acc, value) => acc + value, 0);
+    return sum / values.length;
+  },
+  sum: (values) => (values.length ? values.reduce((acc, value) => acc + value, 0) : null),
+  min: (values) => (values.length ? Math.min(...values) : null),
+  max: (values) => (values.length ? Math.max(...values) : null),
+  count: (values) => values.length,
+  first: (values) => (values.length ? values[0] : null),
+  last: (values) => (values.length ? values[values.length - 1] : null),
+};
+
+function parseList(value) {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
-function renderQueryResult(data, query) {
-  const result = document.createElement("div");
-  result.className =
-    "rounded-2xl border border-slate-200/70 bg-white/90 p-5 shadow-sm space-y-3";
+function parseTableQuery(text) {
+  const config = {
+    path: ".",
+    rows: [],
+    cols: [],
+    values: [],
+    agg: "mean",
+    format: {
+      bold: null,
+      italic: null,
+      scope: "column",
+    },
+  };
 
-  const target = getByPath(data, query.path);
-  if (!Array.isArray(target)) {
-    result.textContent = "Query path must point to a list.";
-    return result;
+  text.split(/\r?\n/).forEach((line) => {
+    const trimmed = line.split("#")[0].trim();
+    if (!trimmed) {
+      return;
+    }
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) {
+      return;
+    }
+    const key = trimmed.slice(0, eq).trim();
+    const rawValue = trimmed.slice(eq + 1).trim();
+    switch (key) {
+      case "path":
+        config.path = rawValue || ".";
+        break;
+      case "rows":
+        config.rows = rawValue ? parseList(rawValue) : [];
+        break;
+      case "cols":
+        config.cols = rawValue ? parseList(rawValue) : [];
+        break;
+      case "values":
+        config.values = rawValue ? parseList(rawValue) : [];
+        break;
+      case "agg":
+        config.agg = rawValue.toLowerCase();
+        break;
+      case "format.bold":
+        config.format.bold = rawValue ? rawValue.toLowerCase() : null;
+        break;
+      case "format.italic":
+        config.format.italic = rawValue ? rawValue.toLowerCase() : null;
+        break;
+      case "format.scope":
+        config.format.scope = rawValue ? rawValue.toLowerCase() : "column";
+        break;
+      default:
+        throw new Error(`Unknown query key: ${key}`);
+    }
+  });
+
+  if (!AGGREGATORS[config.agg]) {
+    throw new Error(`Unsupported agg: ${config.agg}`);
   }
 
-  if (target.length === 0) {
-    result.textContent = "Query list is empty.";
-    return result;
+  if (
+    config.format.bold &&
+    !["max", "min"].includes(config.format.bold)
+  ) {
+    throw new Error("format.bold must be max or min.");
   }
 
-  const type = detectListType(target);
-  if (type === "number") {
-    result.appendChild(renderNumberSeriesChart(target, query.y[0] || "value"));
-    return result;
+  if (
+    config.format.italic &&
+    !["max", "min"].includes(config.format.italic)
+  ) {
+    throw new Error("format.italic must be max or min.");
   }
 
-  if (type !== "object") {
-    result.textContent = "Query expects a list of objects or numbers.";
-    return result;
+  if (!["row", "column", "table"].includes(config.format.scope)) {
+    throw new Error("format.scope must be row, column, or table.");
   }
 
-  const numericFields = collectNumericFields(target);
-  const xField = query.x || guessXField(target, numericFields) || "__index__";
-  const requestedY = query.y.length
-    ? query.y
-    : numericFields.filter((field) => field !== xField).slice(0, 3);
-  const yFields = requestedY.filter((field) => numericFields.includes(field));
+  return config;
+}
 
-  if (!yFields.length) {
-    result.textContent = "No numeric fields available for Y axis.";
-    return result;
+function fieldValue(item, key) {
+  if (!key) {
+    return undefined;
+  }
+  if (key.includes(".")) {
+    return getByPath(item, key);
+  }
+  return item[key];
+}
+
+function ensureLabelIndex(indexMap, labels, labelArray) {
+  const key = labelArray.join("||");
+  if (!indexMap.has(key)) {
+    indexMap.set(key, labels.length);
+    labels.push(labelArray);
+  }
+  return indexMap.get(key);
+}
+
+function aggregateValues(values, agg) {
+  if (agg === "count") {
+    return values.length;
+  }
+  if (agg === "first" || agg === "last") {
+    return AGGREGATORS[agg](values);
+  }
+  const numeric = values.filter((value) => Number.isFinite(value));
+  return AGGREGATORS[agg](numeric);
+}
+
+function buildPivotTable(list, config) {
+  const rows = config.rows;
+  const cols = config.cols;
+  const numericFields = collectNumericFields(list);
+  const valueKeys = config.values.length
+    ? config.values
+    : numericFields.slice(0, 3);
+
+  if (!valueKeys.length) {
+    throw new Error("No numeric fields found. Set values=...");
   }
 
-  const rows = target.slice(0, MAX_QUERY_ROWS).map((item, idx) => {
-    const row = { x: xField === "__index__" ? idx : item[xField] };
-    yFields.forEach((field) => {
-      row[field] = item[field];
+  const rowLabels = [];
+  const colLabels = [];
+  const rowIndex = new Map();
+  const colIndex = new Map();
+  const cellValues = new Map();
+
+  list.forEach((item) => {
+    if (!isPlainObject(item)) {
+      return;
+    }
+
+    const rowLabel = rows.map((key) => labelFromValue(fieldValue(item, key)));
+    ensureLabelIndex(rowIndex, rowLabels, rowLabel);
+    const rowKey = rowLabel.join("||");
+
+    const colBase = cols.map((key) => labelFromValue(fieldValue(item, key)));
+    valueKeys.forEach((valueKey) => {
+      const colLabel = [...colBase];
+      if (valueKeys.length > 1 || colBase.length === 0) {
+        colLabel.push(valueKey);
+      }
+      ensureLabelIndex(colIndex, colLabels, colLabel);
+      const colKey = colLabel.join("||");
+
+      if (!cellValues.has(rowKey)) {
+        cellValues.set(rowKey, new Map());
+      }
+      const rowMap = cellValues.get(rowKey);
+      if (!rowMap.has(colKey)) {
+        rowMap.set(colKey, []);
+      }
+      const bucket = rowMap.get(colKey);
+
+      if (config.agg === "count") {
+        bucket.push(1);
+        return;
+      }
+
+      const raw = fieldValue(item, valueKey);
+      if (Number.isFinite(raw)) {
+        bucket.push(raw);
+      } else if (config.agg === "first" || config.agg === "last") {
+        if (raw !== undefined) {
+          bucket.push(raw);
+        }
+      }
     });
+  });
+
+  if (!rowLabels.length || !colLabels.length) {
+    throw new Error("No rows matched the query.");
+  }
+
+  const matrix = rowLabels.map(() => Array(colLabels.length).fill(null));
+  rowLabels.forEach((rowLabel, rowIdx) => {
+    const rowKey = rowLabel.join("||");
+    const rowMap = cellValues.get(rowKey);
+    if (!rowMap) {
+      return;
+    }
+    colLabels.forEach((colLabel, colIdx) => {
+      const colKey = colLabel.join("||");
+      const bucket = rowMap.get(colKey) || [];
+      matrix[rowIdx][colIdx] = aggregateValues(bucket, config.agg);
+    });
+  });
+
+  return {
+    rowDims: rows,
+    colDims: cols,
+    valueKeys,
+    rowLabels,
+    colLabels,
+    matrix,
+  };
+}
+
+function labelToText(labels) {
+  if (!labels.length) {
+    return "all";
+  }
+  return labels.join(" / ");
+}
+
+function columnGroups(labels, level) {
+  const groups = [];
+  let idx = 0;
+  while (idx < labels.length) {
+    const current = labels[idx];
+    const prefix = current.slice(0, level).join("||");
+    const label = current[level] || "";
+    let span = 1;
+    while (idx + span < labels.length) {
+      const next = labels[idx + span];
+      const nextPrefix = next.slice(0, level).join("||");
+      if (nextPrefix !== prefix || next[level] !== label) {
+        break;
+      }
+      span += 1;
+    }
+    groups.push({ label, span });
+    idx += span;
+  }
+  return groups;
+}
+
+function rowSpans(labels, level) {
+  const spans = Array(labels.length).fill(0);
+  let idx = 0;
+  while (idx < labels.length) {
+    const current = labels[idx];
+    const prefix = current.slice(0, level).join("||");
+    const label = current[level] || "";
+    let span = 1;
+    while (idx + span < labels.length) {
+      const next = labels[idx + span];
+      const nextPrefix = next.slice(0, level).join("||");
+      if (nextPrefix !== prefix || next[level] !== label) {
+        break;
+      }
+      span += 1;
+    }
+    spans[idx] = span;
+    idx += span;
+  }
+  return spans;
+}
+
+function computeFormatSets(matrix, format) {
+  const boldSet = new Set();
+  const italicSet = new Set();
+
+  function markBest(set, mode, values, resolver) {
+    const numeric = values.filter((value) => Number.isFinite(value));
+    if (!numeric.length) {
+      return;
+    }
+    const best = mode === "min" ? Math.min(...numeric) : Math.max(...numeric);
+    resolver(best, set);
+  }
+
+  function applyScope(set, mode) {
+    if (!mode) {
+      return;
+    }
+    if (format.scope === "table") {
+      const all = matrix.flat();
+      markBest(set, mode, all, (best, target) => {
+        matrix.forEach((row, rowIdx) => {
+          row.forEach((value, colIdx) => {
+            if (value === best) {
+              target.add(`${rowIdx}|${colIdx}`);
+            }
+          });
+        });
+      });
+      return;
+    }
+    if (format.scope === "row") {
+      matrix.forEach((row, rowIdx) => {
+        markBest(set, mode, row, (best, target) => {
+          row.forEach((value, colIdx) => {
+            if (value === best) {
+              target.add(`${rowIdx}|${colIdx}`);
+            }
+          });
+        });
+      });
+      return;
+    }
+    const colCount = matrix[0] ? matrix[0].length : 0;
+    for (let colIdx = 0; colIdx < colCount; colIdx += 1) {
+      const values = matrix.map((row) => row[colIdx]);
+      markBest(set, mode, values, (best, target) => {
+        values.forEach((value, rowIdx) => {
+          if (value === best) {
+            target.add(`${rowIdx}|${colIdx}`);
+          }
+        });
+      });
+    }
+  }
+
+  applyScope(boldSet, format.bold);
+  applyScope(italicSet, format.italic);
+
+  return { boldSet, italicSet };
+}
+
+function formatCellValue(value) {
+  if (value === null || value === undefined) {
+    return "--";
+  }
+  if (typeof value === "number") {
+    return formatNumber(value);
+  }
+  return formatValue(value);
+}
+
+function renderPivotTable(pivot, format) {
+  const wrap = document.createElement("div");
+  wrap.className = "overflow-x-auto";
+
+  const table = document.createElement("table");
+  table.className = "min-w-full text-sm";
+
+  const thead = document.createElement("thead");
+  const colLevels = pivot.colLabels[0] ? pivot.colLabels[0].length : 0;
+  const rowLevels = pivot.rowDims.length;
+
+  for (let level = 0; level < colLevels; level += 1) {
+    const tr = document.createElement("tr");
+    if (level === 0 && rowLevels) {
+      pivot.rowDims.forEach((label) => {
+        const th = document.createElement("th");
+        th.className =
+          "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+        th.textContent = label;
+        th.rowSpan = colLevels;
+        tr.appendChild(th);
+      });
+    }
+
+    const groups = columnGroups(pivot.colLabels, level);
+    groups.forEach((group) => {
+      const th = document.createElement("th");
+      th.className =
+        "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500";
+      th.textContent = group.label || "--";
+      th.colSpan = group.span;
+      tr.appendChild(th);
+    });
+    thead.appendChild(tr);
+  }
+
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  const rowSpanMaps = pivot.rowDims.map((_, level) => rowSpans(pivot.rowLabels, level));
+  const { boldSet, italicSet } = computeFormatSets(pivot.matrix, format);
+
+  pivot.rowLabels.forEach((rowLabel, rowIdx) => {
+    const tr = document.createElement("tr");
+    pivot.rowDims.forEach((_, level) => {
+      const span = rowSpanMaps[level][rowIdx];
+      if (!span) {
+        return;
+      }
+      const th = document.createElement("th");
+      th.className =
+        "border-b border-slate-200/70 px-2 py-2 text-left text-sm font-semibold text-slate-700";
+      th.textContent = rowLabel[level] || "--";
+      th.rowSpan = span;
+      tr.appendChild(th);
+    });
+
+    pivot.colLabels.forEach((_, colIdx) => {
+      const td = document.createElement("td");
+      td.className = "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700";
+      const key = `${rowIdx}|${colIdx}`;
+      const cellValue = formatCellValue(pivot.matrix[rowIdx][colIdx]);
+      const span = document.createElement("span");
+      span.textContent = cellValue;
+      if (boldSet.has(key)) {
+        span.classList.add("font-semibold");
+      }
+      if (italicSet.has(key)) {
+        span.classList.add("italic");
+      }
+      td.appendChild(span);
+      tr.appendChild(td);
+    });
+
+    tbody.appendChild(tr);
+  });
+
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  return wrap;
+}
+
+function renderPivotPlot(pivot) {
+  const wrap = document.createElement("div");
+  wrap.className = "rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-3";
+
+  const heading = document.createElement("p");
+  heading.className = "text-xs font-semibold uppercase tracking-[0.2em] text-slate-500";
+  heading.textContent = "Table plot";
+  wrap.appendChild(heading);
+
+  const xLabels = pivot.rowLabels.map(labelToText);
+  const traces = pivot.colLabels
+    .map((colLabel, colIdx) => {
+      const yValues = pivot.matrix.map((row) => row[colIdx]);
+      if (!yValues.some((value) => Number.isFinite(value))) {
+        return null;
+      }
+      return {
+        x: xLabels,
+        y: yValues.map((value) => (Number.isFinite(value) ? value : null)),
+        type: "scatter",
+        mode: "lines+markers",
+        name: labelToText(colLabel),
+        line: { color: palette[colIdx % palette.length] },
+        marker: { color: palette[colIdx % palette.length], size: 6 },
+      };
+    })
+    .filter(Boolean);
+
+  if (!traces.length) {
+    const note = document.createElement("p");
+    note.className = "text-xs text-slate-500";
+    note.textContent = "No numeric values available for plotting.";
+    wrap.appendChild(note);
+    return wrap;
+  }
+
+  const { box, plot } = createPlotBox();
+  wrap.appendChild(box);
+
+  if (!ensurePlotly(wrap)) {
+    return wrap;
+  }
+
+  renderPlotly(plot, traces, {
+    xaxis: { title: "row", automargin: true },
+    yaxis: { title: "value", automargin: true },
+    showlegend: traces.length > 1,
+  });
+  attachPlotResizeObserver(plot, box);
+  return wrap;
+}
+
+function escapeLatex(value) {
+  const text = String(value);
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/&/g, "\\&")
+    .replace(/%/g, "\\%")
+    .replace(/\$/g, "\\$")
+    .replace(/#/g, "\\#")
+    .replace(/_/g, "\\_")
+    .replace(/{/g, "\\{")
+    .replace(/}/g, "\\}")
+    .replace(/~/g, "\\textasciitilde{}")
+    .replace(/\^/g, "\\textasciicircum{}");
+}
+
+function formatLatexCell(value, bold, italic) {
+  let text = escapeLatex(formatCellValue(value));
+  if (italic) {
+    text = `\\textit{${text}}`;
+  }
+  if (bold) {
+    text = `\\textbf{${text}}`;
+  }
+  return text;
+}
+
+function buildLatexTable(pivot, format) {
+  const colLevels = pivot.colLabels[0] ? pivot.colLabels[0].length : 0;
+  const rowLevels = pivot.rowDims.length;
+  const columnSpec =
+    `${"l".repeat(rowLevels)}${"c".repeat(pivot.colLabels.length)}`;
+  const { boldSet, italicSet } = computeFormatSets(pivot.matrix, format);
+  const lines = [];
+  lines.push(`\\begin{tabular}{${columnSpec}}`);
+  lines.push("\\hline");
+
+  for (let level = 0; level < colLevels; level += 1) {
+    const parts = [];
+    if (rowLevels) {
+      if (level === 0) {
+        pivot.rowDims.forEach((label) => {
+          parts.push(`\\multirow{${colLevels}}{*}{${escapeLatex(label)}}`);
+        });
+      } else {
+        pivot.rowDims.forEach(() => parts.push(""));
+      }
+    }
+    const groups = columnGroups(pivot.colLabels, level);
+    groups.forEach((group) => {
+      const label = escapeLatex(group.label || "--");
+      if (group.span > 1) {
+        parts.push(`\\multicolumn{${group.span}}{c}{${label}}`);
+      } else {
+        parts.push(label);
+      }
+    });
+    lines.push(`${parts.join(" & ")} \\\\`);
+  }
+
+  lines.push("\\hline");
+
+  const rowSpanMaps = pivot.rowDims.map((_, level) => rowSpans(pivot.rowLabels, level));
+  pivot.rowLabels.forEach((rowLabel, rowIdx) => {
+    const parts = [];
+    pivot.rowDims.forEach((_, level) => {
+      const span = rowSpanMaps[level][rowIdx];
+      if (!span) {
+        parts.push("");
+        return;
+      }
+      const label = escapeLatex(rowLabel[level] || "--");
+      parts.push(`\\multirow{${span}}{*}{${label}}`);
+    });
+
+    pivot.colLabels.forEach((_, colIdx) => {
+      const key = `${rowIdx}|${colIdx}`;
+      const cell = formatLatexCell(
+        pivot.matrix[rowIdx][colIdx],
+        boldSet.has(key),
+        italicSet.has(key)
+      );
+      parts.push(cell);
+    });
+    lines.push(`${parts.join(" & ")} \\\\`);
+  });
+
+  lines.push("\\hline");
+  lines.push("\\end{tabular}");
+  return lines.join("\n");
+}
+
+function collectFilePaths(node) {
+  if (!node) {
+    return [];
+  }
+  if (node.type === "file") {
+    return [node.path];
+  }
+  if (!node.children) {
+    return [];
+  }
+  return node.children.flatMap((child) => collectFilePaths(child));
+}
+
+function updateTableFileCount() {
+  const countEl = document.getElementById("table-file-count");
+  if (!countEl) {
+    return;
+  }
+  const count = state.flatFiles.length;
+  countEl.textContent = `${count}`;
+}
+
+async function loadTableConfigs() {
+  const select = document.getElementById("table-configs");
+  if (!select) {
+    return;
+  }
+  select.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Select a config";
+  select.appendChild(placeholder);
+  try {
+    const payload = await fetchJSON("/api/table-configs");
+    payload.configs.forEach((config) => {
+      const option = document.createElement("option");
+      option.value = config.name;
+      option.textContent = config.name;
+      select.appendChild(option);
+    });
+  } catch (error) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "Failed to load configs";
+    select.appendChild(option);
+  }
+}
+
+function buildDatasetRows(list, meta) {
+  return list.map((item, index) => {
+    const row = isPlainObject(item) ? { ...item } : { value: item };
+    row.__index__ = index;
+    row.__file__ = meta.path;
+    row.__file_name__ = meta.name;
+    row.__root__ = meta.root;
     return row;
   });
-
-  const xLabel = xField === "__index__" ? "index" : xField;
-  const chartXField = numericFields.includes(xField) ? xField : "__index__";
-  const columns = [
-    { key: "x", label: `x: ${xLabel}` },
-    ...yFields.map((field, idx) => ({
-      key: field,
-      label: idx === 0 ? `y: ${field}` : `y${idx + 1}: ${field}`,
-    })),
-  ];
-  result.appendChild(renderTable(rows, columns));
-
-  const chartTitle = yFields.length === 1 ? yFields[0] : "metric";
-  const chart = renderObjectListChart(target, numericFields, chartTitle, {
-    xField: chartXField,
-    yFields,
-  });
-  result.appendChild(chart);
-
-  if (target.length > MAX_QUERY_ROWS) {
-    const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
-    note.textContent = `Previewing ${MAX_QUERY_ROWS} of ${target.length} rows.`;
-    result.appendChild(note);
-  }
-
-  if (chartXField !== xField) {
-    const note = document.createElement("p");
-    note.className = "text-xs text-slate-500";
-    note.textContent = `Chart X axis uses index because ${xField} is not numeric.`;
-    result.appendChild(note);
-  }
-
-  return result;
 }
 
-function handleQuery(event) {
-  event.preventDefault();
-  const input = document.getElementById("query-input");
-  const error = document.getElementById("query-error");
-  const result = document.getElementById("query-result");
-  error.textContent = "";
-  result.innerHTML = "";
+function formatPathList(paths, limit = 4) {
+  if (!paths.length) {
+    return "";
+  }
+  if (paths.length <= limit) {
+    return paths.join(", ");
+  }
+  return `${paths.slice(0, limit).join(", ")} +${paths.length - limit} more`;
+}
 
-  if (!state.currentData) {
-    error.textContent = "Load a data file first.";
+async function buildDatasetAcrossFiles(path) {
+  if (!state.flatFiles.length) {
+    throw new Error("No data files available.");
+  }
+  const loadErrors = await ensureFilesLoaded(state.flatFiles);
+  const failed = loadErrors.map((item) => item.path);
+  const missingPath = [];
+  const emptyLists = [];
+  const rows = [];
+
+  state.flatFiles.forEach((filePath) => {
+    const payload = state.fileCache.get(filePath);
+    if (!payload) {
+      return;
+    }
+    const target = getByPath(payload.data, path);
+    if (!Array.isArray(target)) {
+      missingPath.push(filePath);
+      return;
+    }
+    if (!target.length) {
+      emptyLists.push(filePath);
+      return;
+    }
+    rows.push(
+      ...buildDatasetRows(target, {
+        path: filePath,
+        name: filePath.split("/").pop(),
+        root: payload.data,
+      })
+    );
+  });
+
+  return {
+    rows,
+    warnings: {
+      failed,
+      missingPath,
+      emptyLists,
+    },
+  };
+}
+
+function renderDatasetWarnings(warnings) {
+  const messages = [];
+  if (warnings.failed.length) {
+    messages.push(
+      `Failed to load: ${formatPathList(warnings.failed)}`
+    );
+  }
+  if (warnings.missingPath.length) {
+    messages.push(
+      `Missing list path: ${formatPathList(warnings.missingPath)}`
+    );
+  }
+  if (warnings.emptyLists.length) {
+    messages.push(
+      `Empty lists: ${formatPathList(warnings.emptyLists)}`
+    );
+  }
+  if (!messages.length) {
+    return null;
+  }
+  const note = document.createElement("div");
+  note.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs text-slate-600 space-y-1";
+  messages.forEach((message) => {
+    const line = document.createElement("div");
+    line.textContent = message;
+    note.appendChild(line);
+  });
+  return note;
+}
+
+async function handleTableRun() {
+  const error = document.getElementById("table-error");
+  const output = document.getElementById("table-output");
+  const latexEl = document.getElementById("table-latex");
+  if (error) {
+    error.textContent = "";
+  }
+  if (output) {
+    output.innerHTML = "";
+  }
+  if (latexEl) {
+    latexEl.textContent = "";
+  }
+
+  const queryInput = document.getElementById("table-query");
+  if (!queryInput) {
+    return;
+  }
+  const queryText = queryInput.value.trim();
+  if (!queryText) {
+    if (error) {
+      error.textContent = "Enter a table query first.";
+    }
     return;
   }
 
-  const query = parseQuery(input.value.trim());
-  if (!query.path) {
-    error.textContent = "Query path is missing.";
+  let config;
+  try {
+    config = parseTableQuery(queryText);
+  } catch (err) {
+    if (error) {
+      error.textContent = err.message;
+    }
     return;
   }
 
-  result.appendChild(renderQueryResult(state.currentData, query));
+  const spinner = document.getElementById("table-loading");
+  await withLoading(spinner, async () => {
+    const dataset = await buildDatasetAcrossFiles(config.path);
+    if (!dataset.rows.length) {
+      throw new Error("No rows found for the query path.");
+    }
+    const pivot = buildPivotTable(dataset.rows, config);
+    if (output) {
+      const warnings = renderDatasetWarnings(dataset.warnings);
+      if (warnings) {
+        output.appendChild(warnings);
+      }
+      output.appendChild(renderPivotTable(pivot, config.format));
+      output.appendChild(renderPivotPlot(pivot));
+    }
+    if (latexEl) {
+      latexEl.textContent = buildLatexTable(pivot, config.format);
+    }
+  }).catch((err) => {
+    if (error) {
+      error.textContent = err.message;
+    }
+  });
+}
+
+function handleTableReset() {
+  const queryInput = document.getElementById("table-query");
+  if (queryInput) {
+    queryInput.value = TABLE_DEFAULT_QUERY;
+  }
+  const output = document.getElementById("table-output");
+  if (output) {
+    output.innerHTML = "";
+  }
+  const latexEl = document.getElementById("table-latex");
+  if (latexEl) {
+    latexEl.textContent = "";
+  }
+  const error = document.getElementById("table-error");
+  if (error) {
+    error.textContent = "";
+  }
+}
+
+async function handleTableSave() {
+  const error = document.getElementById("table-error");
+  const queryInput = document.getElementById("table-query");
+  const nameInput = document.getElementById("table-config-name");
+  if (!queryInput || !nameInput) {
+    return;
+  }
+  if (error) {
+    error.textContent = "";
+  }
+  const name = nameInput.value.trim();
+  if (!name) {
+    if (error) {
+      error.textContent = "Config name is required.";
+    }
+    return;
+  }
+  const queryText = queryInput.value.trim();
+  if (!queryText) {
+    if (error) {
+      error.textContent = "Query cannot be empty.";
+    }
+    return;
+  }
+
+  let config;
+  try {
+    config = parseTableQuery(queryText);
+  } catch (err) {
+    if (error) {
+      error.textContent = err.message;
+    }
+    return;
+  }
+
+  try {
+    await fetchJSON("/api/table-config", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        query: queryText,
+        config,
+        sourcePath: null,
+      }),
+    });
+    if (error) {
+      error.textContent = "Config saved.";
+    }
+    await loadTableConfigs();
+    const configSelect = document.getElementById("table-configs");
+    if (configSelect) {
+      configSelect.value = name;
+    }
+  } catch (err) {
+    if (error) {
+      error.textContent = err.message;
+    }
+  }
+}
+
+async function handleConfigSelection(event) {
+  const name = event.target.value;
+  if (!name) {
+    return;
+  }
+  const error = document.getElementById("table-error");
+  if (error) {
+    error.textContent = "";
+  }
+  try {
+    const payload = await fetchJSON(
+      `/api/table-config?name=${encodeURIComponent(name)}`
+    );
+    const queryInput = document.getElementById("table-query");
+    const nameInput = document.getElementById("table-config-name");
+    if (queryInput && payload.query) {
+      queryInput.value = payload.query;
+    }
+    if (nameInput) {
+      nameInput.value = payload.name || name;
+    }
+  } catch (err) {
+    if (error) {
+      error.textContent = err.message;
+    }
+  }
+}
+
+function initTabs() {
+  const buttons = Array.from(document.querySelectorAll(".tab-button"));
+  const panels = {
+    files: document.getElementById("tab-files"),
+    tables: document.getElementById("tab-tables"),
+  };
+  const activeClasses = ["bg-slate-900", "text-white", "shadow-md"];
+  const inactiveClasses = ["bg-white/90", "text-slate-700"];
+
+  function setActive(tabName) {
+    buttons.forEach((button) => {
+      const isActive = button.dataset.tab === tabName;
+      button.classList.remove(...activeClasses, ...inactiveClasses);
+      button.classList.add(...(isActive ? activeClasses : inactiveClasses));
+      button.setAttribute("aria-selected", isActive ? "true" : "false");
+    });
+    Object.entries(panels).forEach(([name, panel]) => {
+      if (!panel) {
+        return;
+      }
+      panel.classList.toggle("hidden", name !== tabName);
+    });
+  }
+
+  buttons.forEach((button) => {
+    button.addEventListener("click", () => setActive(button.dataset.tab));
+  });
+
+  setActive("files");
+}
+
+async function refreshFileTree() {
+  const button = document.getElementById("refresh-files");
+  const originalLabel = button ? button.textContent : "";
+  if (button) {
+    button.textContent = "Refreshing...";
+    button.disabled = true;
+  }
+  try {
+    const tree = await fetchJSON("/api/files");
+    state.tree = tree;
+    state.flatFiles = collectFilePaths(tree);
+    updateTableFileCount();
+    const treeEl = document.getElementById("file-tree");
+    treeEl.innerHTML = "";
+    treeEl.appendChild(buildTree(tree, true));
+
+    const available = new Set(state.flatFiles);
+    const nextSelected = state.selectedPaths.filter((path) => available.has(path));
+    const nextActive = available.has(state.activePath)
+      ? state.activePath
+      : nextSelected[0] || null;
+    await applySelection(nextSelected, nextActive, { force: true });
+
+    const filterInput = document.getElementById("file-filter");
+    if (filterInput && filterInput.value) {
+      handleFilter({ target: filterInput });
+    }
+  } catch (error) {
+    document.getElementById("file-tree").textContent = error.message;
+  } finally {
+    if (button) {
+      button.textContent = originalLabel || "Refresh";
+      button.disabled = false;
+    }
+  }
 }
 
 function handleFilter(event) {
@@ -1008,22 +2408,35 @@ function handleFilter(event) {
 }
 
 async function init() {
-  try {
-    const tree = await fetchJSON("/api/files");
-    state.tree = tree;
-    const rootLabel = document.getElementById("root-label");
-    if (rootLabel) {
-      rootLabel.textContent = tree.name;
-    }
-    const treeEl = document.getElementById("file-tree");
-    treeEl.innerHTML = "";
-    treeEl.appendChild(buildTree(tree, true));
-  } catch (error) {
-    document.getElementById("file-tree").textContent = error.message;
+  await refreshFileTree();
+  document.getElementById("file-filter").addEventListener("input", handleFilter);
+  const refreshButton = document.getElementById("refresh-files");
+  if (refreshButton) {
+    refreshButton.addEventListener("click", refreshFileTree);
+  }
+  const tableRun = document.getElementById("table-run");
+  if (tableRun) {
+    tableRun.addEventListener("click", handleTableRun);
+  }
+  const tableReset = document.getElementById("table-reset");
+  if (tableReset) {
+    tableReset.addEventListener("click", handleTableReset);
+  }
+  const tableSave = document.getElementById("table-save");
+  if (tableSave) {
+    tableSave.addEventListener("click", handleTableSave);
+  }
+  const tableConfigs = document.getElementById("table-configs");
+  if (tableConfigs) {
+    tableConfigs.addEventListener("change", handleConfigSelection);
+  }
+  const tableQuery = document.getElementById("table-query");
+  if (tableQuery && !tableQuery.value.trim()) {
+    tableQuery.value = TABLE_DEFAULT_QUERY;
   }
 
-  document.getElementById("file-filter").addEventListener("input", handleFilter);
-  document.getElementById("query-form").addEventListener("submit", handleQuery);
+  loadTableConfigs();
+  initTabs();
 }
 
 init();

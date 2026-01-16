@@ -1,6 +1,6 @@
 # napkinVIEW
 
-Small local web app for browsing experiment files in this repo. It provides a file explorer, nested object viewer, list plotting, and a simple query panel.
+Small local web app for browsing experiment files in this repo. It provides a file explorer with multi-file comparisons (shared plots plus per-file columns), nested object viewer, list plotting, and a table/plot creator with LaTeX export.
 
 ## Run
 
@@ -23,25 +23,35 @@ Supported formats: `.json`, `.yml`, `.yaml`, `.toml`.
 The UI pulls Tailwind CSS and Plotly.js from CDNs, so an internet connection is needed for styling and plots.
 Sample files live in `examples`.
 
-## Query language (v1)
+## Table & plots creator
 
-The query input turns a list into a table and chart.
+The table builder scans all supported files and treats them as one dataset.
 
-Format:
-
-```
-<list_path> | x=<field> y=<field1,field2>
-```
-
-- `list_path` is a dot path into the current document.
-- `x` chooses the X axis field (optional; the app will guess).
-- `y` chooses one or more Y fields (optional; the app will guess).
-
-Examples:
+Example:
 
 ```
-epochs | x=epoch y=val_mean_batch_loss
-epochs | y=train_mean_batch_loss,val_mean_batch_loss
+path=metrics
+rows=epoch
+values=train_loss,val_loss
+agg=mean
+format.bold=min
+format.italic=max
+format.scope=column
 ```
 
-If the list is numeric (for example `train_batch_loss_list`), the app uses the index as X and renders just a plot.
+- `path` is a dot path into each document that points to a list.
+- `rows` defines hierarchical row labels (comma-separated fields).
+- `cols` defines hierarchical column labels (comma-separated fields).
+- `values` lists numeric fields to aggregate (multiple values create extra column levels).
+- `agg` chooses how to aggregate: `mean`, `sum`, `min`, `max`, `count`, `first`, `last`.
+- `format.bold` / `format.italic` highlight `max` or `min` values.
+- `format.scope` chooses the comparison scope: `row`, `column`, or `table`.
+
+Special fields injected into every row:
+
+- `__file__` full path of the source file.
+- `__file_name__` basename of the source file.
+- `__index__` index of the item inside its list.
+- `__root__` reference to the source file root (use `__root__.key` paths).
+
+Saved configurations are stored in `.napkinview` at the project root and can be reloaded from the UI.

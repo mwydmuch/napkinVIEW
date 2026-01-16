@@ -35,8 +35,11 @@ EXCLUDE_DIRS = {
     ".pytest_cache",
     ".idea",
     ".vscode",
+    ".napkinview",
 }
 ALLOWED_EXTS = {".json", ".yaml", ".yml", ".toml"}
+CONFIG_DIR_NAME = ".napkinview"
+CONFIG_SUFFIX = ".json"
 
 
 def is_data_file(path: Path) -> bool:
@@ -105,6 +108,46 @@ def load_data(file_path: Path) -> Any:
     raise ValueError("Unsupported file type")
 
 
+def normalize_config_name(name: str) -> str:
+    clean = name.strip()
+    if not clean:
+        raise ValueError("Missing config name")
+    if "/" in clean or "\\" in clean:
+        raise ValueError("Invalid config name")
+    if clean.endswith(CONFIG_SUFFIX):
+        clean = clean[: -len(CONFIG_SUFFIX)]
+    return clean
+
+
+def config_dir(root_dir: Path) -> Path:
+    return root_dir / CONFIG_DIR_NAME
+
+
+def config_path(root_dir: Path, name: str) -> Path:
+    clean = normalize_config_name(name)
+    return config_dir(root_dir) / f"{clean}{CONFIG_SUFFIX}"
+
+
+def list_configs(root_dir: Path) -> list[dict]:
+    folder = config_dir(root_dir)
+    if not folder.exists():
+        return []
+    configs = []
+    for path in sorted(folder.glob(f"*{CONFIG_SUFFIX}")):
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            configs.append(
+                {
+                    "name": data.get("name", path.stem),
+                    "sourcePath": data.get("sourcePath"),
+                }
+            )
+        except Exception:
+            continue
+    return configs
+
+
 def make_handler(root_dir: Path):
     class RequestHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -114,6 +157,32 @@ def make_handler(root_dir: Path):
             parsed = urlparse(self.path)
             if parsed.path == "/api/files":
                 payload = build_tree(root_dir)
+                self._send_json(payload)
+                return
+            if parsed.path == "/api/table-configs":
+                payload = {"configs": list_configs(root_dir)}
+                self._send_json(payload)
+                return
+            if parsed.path == "/api/table-config":
+                params = parse_qs(parsed.query)
+                name = params.get("name", [""])[0]
+                if not name:
+                    self._send_error(400, "Missing name query parameter")
+                    return
+                try:
+                    path = config_path(root_dir, name)
+                except ValueError as exc:
+                    self._send_error(400, str(exc))
+                    return
+                if not path.exists():
+                    self._send_error(404, "Config not found")
+                    return
+                try:
+                    with path.open("r", encoding="utf-8") as handle:
+                        payload = json.load(handle)
+                except Exception as exc:
+                    self._send_error(400, f"Failed to read config: {exc}")
+                    return
                 self._send_json(payload)
                 return
             if parsed.path == "/api/file":
@@ -150,6 +219,40 @@ def make_handler(root_dir: Path):
             if parsed.path == "/":
                 self.path = "/index.html"
             super().do_GET()
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/table-config":
+                self._send_error(404, "Not found")
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length else b""
+            try:
+                payload = json.loads(raw.decode("utf-8")) if raw else {}
+            except Exception as exc:
+                self._send_error(400, f"Invalid JSON body: {exc}")
+                return
+            name = payload.get("name", "")
+            try:
+                path = config_path(root_dir, name)
+            except ValueError as exc:
+                self._send_error(400, str(exc))
+                return
+            data = {
+                "name": normalize_config_name(name),
+                "query": payload.get("query", ""),
+                "config": payload.get("config", {}),
+                "sourcePath": payload.get("sourcePath"),
+            }
+            try:
+                folder = config_dir(root_dir)
+                folder.mkdir(parents=True, exist_ok=True)
+                with path.open("w", encoding="utf-8") as handle:
+                    json.dump(data, handle, ensure_ascii=True, indent=2)
+            except Exception as exc:
+                self._send_error(400, f"Failed to save config: {exc}")
+                return
+            self._send_json({"status": "ok", "name": data["name"]})
 
         def _send_json(self, payload: dict, status: int = 200) -> None:
             body = json.dumps(payload, ensure_ascii=True, default=str).encode("utf-8")
