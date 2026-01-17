@@ -58,6 +58,11 @@
         "text-sky-700",
         "text-white",
         "italic",
+        "underline",
+        "decoration-sky-500",
+        "dark:decoration-sky-300",
+        "decoration-2",
+        "underline-offset-4",
         "ring-2",
         "ring-sky-300",
         "shadow",
@@ -180,14 +185,14 @@
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Table &amp; plots creator</h2>
-                <p class="text-xs text-slate-500 dark:text-slate-400">Build pivot tables from list data and export LaTeX.</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Build pivot tables from file data and export LaTeX.</p>
               </div>
             </div>
             <div class="mt-4 grid gap-3 lg:grid-cols-2">
               <div class="rounded-xl border border-slate-200/70 bg-white px-4 py-3 dark:border-slate-700/60 dark:bg-slate-900/70">
                 <p class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Dataset</p>
                 <p class="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">All files (<span id="table-file-count">0</span>)</p>
-                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Use <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file__</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file_name__</code>, or <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__index__</code> in rows/cols.</p>
+                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Use <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file__</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file_name__</code>, or <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__index__</code> in rows/cols/grouping. JSON paths like <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">epochs/0/train_utility</code> work too. If a file root is a list, each entry becomes a row.</p>
               </div>
               <label class="text-xs text-slate-500 dark:text-slate-400">
                 Saved configs
@@ -203,8 +208,10 @@
             </div>
             <div class="mt-4">
               <label class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Query</label>
-              <textarea id="table-query" class="mt-2 w-full rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-400 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:placeholder:text-slate-500 dark:focus:ring-sky-500" rows="8" placeholder="path=metrics&#10;rows=epoch&#10;cols=__file_name__&#10;values=train_loss,val_loss&#10;agg=mean&#10;format.bold=min&#10;format.italic=max&#10;format.scope=column"></textarea>
-              <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Keys: <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">path</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">rows</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">cols</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">values</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">agg</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.bold</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.italic</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.scope</code></p>
+              <textarea id="table-query" class="mt-2 w-full rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-400 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:placeholder:text-slate-500 dark:focus:ring-sky-500" rows="8" placeholder="filepath_filter=&#10;rows=__file_name__&#10;cols=&#10;values=metrics/0/train_loss,metrics/0/val_loss&#10;grouping=&#10;grouping_agg=&#10;agg=avg&#10;format.bold=min&#10;format.italic=max&#10;format.underscore=&#10;format.scope=column"></textarea>
+              <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Keys: <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">filepath_filter</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">rows</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">cols</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">values</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">grouping</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">grouping_agg</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">agg</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.bold</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.italic</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.underscore</code> <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">format.scope</code></p>
+              <p class="mt-2 text-xs text-slate-500 dark:text-slate-400"><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">filepath_filter</code> uses a JS regex on file paths (leave empty for all). Aggs: <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">max</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">min</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">avg</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">std</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">max2nd</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">min2nd</code>. Formatting modes use <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">max</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">min</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">max2nd</code>, or <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">min2nd</code>.</p>
+              <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Use <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">grouping</code> and <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">grouping_agg</code> to pre-aggregate within groups before the main <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">agg</code>.</p>
             </div>
             <div class="mt-4 flex flex-wrap gap-2">
               <button id="table-run" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:bg-slate-100 dark:text-slate-900" type="button">Build table</button>

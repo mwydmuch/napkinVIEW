@@ -1631,12 +1631,23 @@ function renderComparisonView(paths, payloads) {
   return wrap;
 }
 
-function getByPath(data, path) {
+function splitPathSegments(path) {
   const trimmed = path.trim();
-  if (!trimmed || trimmed === ".") {
+  if (!trimmed || trimmed === "." || trimmed === "/") {
+    return [];
+  }
+  const normalized = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+  if (normalized.includes("/")) {
+    return normalized.split("/").filter(Boolean);
+  }
+  return normalized.split(".").filter(Boolean);
+}
+
+function getByPath(data, path) {
+  const segments = splitPathSegments(path);
+  if (!segments.length) {
     return data;
   }
-  const segments = trimmed.split(".").filter(Boolean);
   let current = data;
   for (const segment of segments) {
     if (Array.isArray(current)) {
@@ -1655,27 +1666,58 @@ function getByPath(data, path) {
 }
 
 const TABLE_DEFAULT_QUERY = [
-  "path=metrics",
-  "rows=epoch",
-  "cols=__file_name__",
-  "values=train_loss,val_loss",
-  "agg=mean",
+  "filepath_filter=",
+  "rows=__file_name__",
+  "cols=",
+  "values=metrics/0/train_loss,metrics/0/val_loss",
+  "grouping=",
+  "grouping_agg=",
+  "agg=avg",
   "format.bold=min",
   "format.italic=max",
+  "format.underscore=",
   "format.scope=column",
 ].join("\n");
 
+function average(values) {
+  if (!values.length) {
+    return null;
+  }
+  const sum = values.reduce((acc, value) => acc + value, 0);
+  return sum / values.length;
+}
+
+function secondBest(values, mode) {
+  if (!values.length) {
+    return null;
+  }
+  const unique = Array.from(new Set(values)).sort((a, b) => a - b);
+  if (unique.length === 1) {
+    return unique[0];
+  }
+  return mode === "max" ? unique[unique.length - 2] : unique[1];
+}
+
 const AGGREGATORS = {
-  mean: (values) => {
-    if (!values.length) {
-      return null;
-    }
-    const sum = values.reduce((acc, value) => acc + value, 0);
-    return sum / values.length;
-  },
+  avg: (values) => average(values),
+  mean: (values) => average(values),
   sum: (values) => (values.length ? values.reduce((acc, value) => acc + value, 0) : null),
   min: (values) => (values.length ? Math.min(...values) : null),
   max: (values) => (values.length ? Math.max(...values) : null),
+  std: (values) => {
+    if (!values.length) {
+      return null;
+    }
+    const mean = average(values);
+    if (mean === null) {
+      return null;
+    }
+    const variance =
+      values.reduce((acc, value) => acc + (value - mean) ** 2, 0) / values.length;
+    return Math.sqrt(variance);
+  },
+  max2nd: (values) => (values.length ? secondBest(values, "max") : null),
+  min2nd: (values) => (values.length ? secondBest(values, "min") : null),
   count: (values) => values.length,
   first: (values) => (values.length ? values[0] : null),
   last: (values) => (values.length ? values[values.length - 1] : null),
@@ -1688,16 +1730,33 @@ function parseList(value) {
     .filter(Boolean);
 }
 
+function compileFilepathRegex(pattern) {
+  const trimmed = pattern.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith("/") && trimmed.lastIndexOf("/") > 0) {
+    const lastSlash = trimmed.lastIndexOf("/");
+    const source = trimmed.slice(1, lastSlash);
+    const flags = trimmed.slice(lastSlash + 1);
+    return new RegExp(source, flags);
+  }
+  return new RegExp(trimmed);
+}
+
 function parseTableQuery(text) {
   const config = {
-    path: ".",
+    filepath_filter: "",
     rows: [],
     cols: [],
     values: [],
-    agg: "mean",
+    grouping: [],
+    grouping_agg: null,
+    agg: "avg",
     format: {
       bold: null,
       italic: null,
+      underscore: null,
       scope: "column",
     },
   };
@@ -1714,8 +1773,9 @@ function parseTableQuery(text) {
     const key = trimmed.slice(0, eq).trim();
     const rawValue = trimmed.slice(eq + 1).trim();
     switch (key) {
+      case "filepath_filter":
       case "path":
-        config.path = rawValue || ".";
+        config.filepath_filter = rawValue;
         break;
       case "rows":
         config.rows = rawValue ? parseList(rawValue) : [];
@@ -1726,6 +1786,12 @@ function parseTableQuery(text) {
       case "values":
         config.values = rawValue ? parseList(rawValue) : [];
         break;
+      case "grouping":
+        config.grouping = rawValue ? parseList(rawValue) : [];
+        break;
+      case "grouping_agg":
+        config.grouping_agg = rawValue ? rawValue.toLowerCase() : null;
+        break;
       case "agg":
         config.agg = rawValue.toLowerCase();
         break;
@@ -1734,6 +1800,9 @@ function parseTableQuery(text) {
         break;
       case "format.italic":
         config.format.italic = rawValue ? rawValue.toLowerCase() : null;
+        break;
+      case "format.underscore":
+        config.format.underscore = rawValue ? rawValue.toLowerCase() : null;
         break;
       case "format.scope":
         config.format.scope = rawValue ? rawValue.toLowerCase() : "column";
@@ -1747,18 +1816,34 @@ function parseTableQuery(text) {
     throw new Error(`Unsupported agg: ${config.agg}`);
   }
 
-  if (
-    config.format.bold &&
-    !["max", "min"].includes(config.format.bold)
-  ) {
-    throw new Error("format.bold must be max or min.");
+  if (config.grouping.length && !config.grouping_agg) {
+    config.grouping_agg = config.agg;
   }
 
-  if (
-    config.format.italic &&
-    !["max", "min"].includes(config.format.italic)
-  ) {
-    throw new Error("format.italic must be max or min.");
+  if (config.grouping_agg && !AGGREGATORS[config.grouping_agg]) {
+    throw new Error(`Unsupported grouping_agg: ${config.grouping_agg}`);
+  }
+
+  if (config.filepath_filter.trim()) {
+    try {
+      compileFilepathRegex(config.filepath_filter);
+    } catch (error) {
+      throw new Error(`Invalid filepath_filter regex: ${error.message}`);
+    }
+  }
+
+  const formatModes = ["max", "min", "max2nd", "min2nd"];
+
+  if (config.format.bold && !formatModes.includes(config.format.bold)) {
+    throw new Error("format.bold must be max, min, max2nd, or min2nd.");
+  }
+
+  if (config.format.italic && !formatModes.includes(config.format.italic)) {
+    throw new Error("format.italic must be max, min, max2nd, or min2nd.");
+  }
+
+  if (config.format.underscore && !formatModes.includes(config.format.underscore)) {
+    throw new Error("format.underscore must be max, min, max2nd, or min2nd.");
   }
 
   if (!["row", "column", "table"].includes(config.format.scope)) {
@@ -1772,10 +1857,24 @@ function fieldValue(item, key) {
   if (!key) {
     return undefined;
   }
-  if (key.includes(".")) {
-    return getByPath(item, key);
+  const isPath = key.includes("/") || key.includes(".");
+  if (isPath) {
+    const value = getByPath(item, key);
+    if (value !== undefined) {
+      return value;
+    }
+    if (item && item.__root__ !== undefined) {
+      return getByPath(item.__root__, key);
+    }
+    return value;
   }
-  return item[key];
+  if (Object.prototype.hasOwnProperty.call(item, key)) {
+    return item[key];
+  }
+  if (item && item.__root__ !== undefined) {
+    return getByPath(item.__root__, key);
+  }
+  return undefined;
 }
 
 function ensureLabelIndex(indexMap, labels, labelArray) {
@@ -1801,6 +1900,9 @@ function aggregateValues(values, agg) {
 function buildPivotTable(list, config) {
   const rows = config.rows;
   const cols = config.cols;
+  const grouping = config.grouping || [];
+  const groupingAgg = grouping.length ? config.grouping_agg || config.agg : null;
+  const bucketAgg = grouping.length ? groupingAgg : config.agg;
   const numericFields = collectNumericFields(list);
   const valueKeys = config.values.length
     ? config.values
@@ -1826,6 +1928,8 @@ function buildPivotTable(list, config) {
     const rowKey = rowLabel.join("||");
 
     const colBase = cols.map((key) => labelFromValue(fieldValue(item, key)));
+    const groupLabel = grouping.map((key) => labelFromValue(fieldValue(item, key)));
+    const groupKey = grouping.length ? groupLabel.join("||") : "__all__";
     valueKeys.forEach((valueKey) => {
       const colLabel = [...colBase];
       if (valueKeys.length > 1 || colBase.length === 0) {
@@ -1839,22 +1943,29 @@ function buildPivotTable(list, config) {
       }
       const rowMap = cellValues.get(rowKey);
       if (!rowMap.has(colKey)) {
-        rowMap.set(colKey, []);
+        rowMap.set(colKey, new Map());
       }
-      const bucket = rowMap.get(colKey);
+      const colMap = rowMap.get(colKey);
+      if (!colMap.has(groupKey)) {
+        colMap.set(groupKey, []);
+      }
+      const bucket = colMap.get(groupKey);
 
-      if (config.agg === "count") {
+      if (bucketAgg === "count") {
         bucket.push(1);
         return;
       }
 
       const raw = fieldValue(item, valueKey);
+      if (raw === undefined) {
+        return;
+      }
+      if (bucketAgg === "first" || bucketAgg === "last") {
+        bucket.push(raw);
+        return;
+      }
       if (Number.isFinite(raw)) {
         bucket.push(raw);
-      } else if (config.agg === "first" || config.agg === "last") {
-        if (raw !== undefined) {
-          bucket.push(raw);
-        }
       }
     });
   });
@@ -1872,8 +1983,23 @@ function buildPivotTable(list, config) {
     }
     colLabels.forEach((colLabel, colIdx) => {
       const colKey = colLabel.join("||");
-      const bucket = rowMap.get(colKey) || [];
-      matrix[rowIdx][colIdx] = aggregateValues(bucket, config.agg);
+      const groupMap = rowMap.get(colKey);
+      if (!groupMap) {
+        return;
+      }
+      if (!grouping.length) {
+        const bucket = groupMap.get("__all__") || [];
+        matrix[rowIdx][colIdx] = aggregateValues(bucket, config.agg);
+        return;
+      }
+      const groupedValues = [];
+      groupMap.forEach((bucket) => {
+        const groupedValue = aggregateValues(bucket, groupingAgg);
+        if (groupedValue !== null && groupedValue !== undefined) {
+          groupedValues.push(groupedValue);
+        }
+      });
+      matrix[rowIdx][colIdx] = aggregateValues(groupedValues, config.agg);
     });
   });
 
@@ -1938,16 +2064,30 @@ function rowSpans(labels, level) {
   return spans;
 }
 
+function pickRankedValue(values, mode) {
+  const numeric = values.filter((value) => Number.isFinite(value));
+  if (!numeric.length) {
+    return null;
+  }
+  if (mode === "min") {
+    return Math.min(...numeric);
+  }
+  if (mode === "max") {
+    return Math.max(...numeric);
+  }
+  return mode === "max2nd" ? secondBest(numeric, "max") : secondBest(numeric, "min");
+}
+
 function computeFormatSets(matrix, format) {
   const boldSet = new Set();
   const italicSet = new Set();
+  const underscoreSet = new Set();
 
   function markBest(set, mode, values, resolver) {
-    const numeric = values.filter((value) => Number.isFinite(value));
-    if (!numeric.length) {
+    const best = pickRankedValue(values, mode);
+    if (best === null || best === undefined) {
       return;
     }
-    const best = mode === "min" ? Math.min(...numeric) : Math.max(...numeric);
     resolver(best, set);
   }
 
@@ -1995,8 +2135,9 @@ function computeFormatSets(matrix, format) {
 
   applyScope(boldSet, format.bold);
   applyScope(italicSet, format.italic);
+  applyScope(underscoreSet, format.underscore);
 
-  return { boldSet, italicSet };
+  return { boldSet, italicSet, underscoreSet };
 }
 
 function formatCellValue(value) {
@@ -2049,7 +2190,7 @@ function renderPivotTable(pivot, format) {
 
   const tbody = document.createElement("tbody");
   const rowSpanMaps = pivot.rowDims.map((_, level) => rowSpans(pivot.rowLabels, level));
-  const { boldSet, italicSet } = computeFormatSets(pivot.matrix, format);
+  const { boldSet, italicSet, underscoreSet } = computeFormatSets(pivot.matrix, format);
 
   pivot.rowLabels.forEach((rowLabel, rowIdx) => {
     const tr = document.createElement("tr");
@@ -2079,6 +2220,15 @@ function renderPivotTable(pivot, format) {
       }
       if (italicSet.has(key)) {
         span.classList.add("italic");
+      }
+      if (underscoreSet.has(key)) {
+        span.classList.add(
+          "underline",
+          "decoration-sky-500",
+          "dark:decoration-sky-300",
+          "decoration-2",
+          "underline-offset-4"
+        );
       }
       td.appendChild(span);
       tr.appendChild(td);
@@ -2161,13 +2311,16 @@ function escapeLatex(value) {
     .replace(/\^/g, "\\textasciicircum{}");
 }
 
-function formatLatexCell(value, bold, italic) {
+function formatLatexCell(value, bold, italic, underscore) {
   let text = escapeLatex(formatCellValue(value));
   if (italic) {
     text = `\\textit{${text}}`;
   }
   if (bold) {
     text = `\\textbf{${text}}`;
+  }
+  if (underscore) {
+    text = `\\underline{${text}}`;
   }
   return text;
 }
@@ -2177,7 +2330,7 @@ function buildLatexTable(pivot, format) {
   const rowLevels = pivot.rowDims.length;
   const columnSpec =
     `${"l".repeat(rowLevels)}${"c".repeat(pivot.colLabels.length)}`;
-  const { boldSet, italicSet } = computeFormatSets(pivot.matrix, format);
+  const { boldSet, italicSet, underscoreSet } = computeFormatSets(pivot.matrix, format);
   const lines = [];
   lines.push(`\\begin{tabular}{${columnSpec}}`);
   lines.push("\\hline");
@@ -2225,7 +2378,8 @@ function buildLatexTable(pivot, format) {
       const cell = formatLatexCell(
         pivot.matrix[rowIdx][colIdx],
         boldSet.has(key),
-        italicSet.has(key)
+        italicSet.has(key),
+        underscoreSet.has(key)
       );
       parts.push(cell);
     });
@@ -2306,32 +2460,47 @@ function formatPathList(paths, limit = 4) {
   return `${paths.slice(0, limit).join(", ")} +${paths.length - limit} more`;
 }
 
-async function buildDatasetAcrossFiles(path) {
+async function buildDatasetAcrossFiles(filepathFilter) {
   if (!state.flatFiles.length) {
     throw new Error("No data files available.");
   }
-  const loadErrors = await ensureFilesLoaded(state.flatFiles);
+  let matcher = null;
+  if (filepathFilter && filepathFilter.trim()) {
+    matcher = compileFilepathRegex(filepathFilter);
+  }
+  const targets = matcher
+    ? state.flatFiles.filter((path) => matcher.test(path))
+    : [...state.flatFiles];
+  if (!targets.length) {
+    throw new Error("No files matched filepath_filter.");
+  }
+  const loadErrors = await ensureFilesLoaded(targets);
   const failed = loadErrors.map((item) => item.path);
-  const missingPath = [];
   const emptyLists = [];
   const rows = [];
 
-  state.flatFiles.forEach((filePath) => {
+  targets.forEach((filePath) => {
     const payload = state.fileCache.get(filePath);
     if (!payload) {
       return;
     }
-    const target = getByPath(payload.data, path);
-    if (!Array.isArray(target)) {
-      missingPath.push(filePath);
-      return;
-    }
-    if (!target.length) {
-      emptyLists.push(filePath);
+    const data = payload.data;
+    if (Array.isArray(data)) {
+      if (!data.length) {
+        emptyLists.push(filePath);
+        return;
+      }
+      rows.push(
+        ...buildDatasetRows(data, {
+          path: filePath,
+          name: filePath.split("/").pop(),
+          root: payload.data,
+        })
+      );
       return;
     }
     rows.push(
-      ...buildDatasetRows(target, {
+      ...buildDatasetRows([data], {
         path: filePath,
         name: filePath.split("/").pop(),
         root: payload.data,
@@ -2343,7 +2512,6 @@ async function buildDatasetAcrossFiles(path) {
     rows,
     warnings: {
       failed,
-      missingPath,
       emptyLists,
     },
   };
@@ -2356,14 +2524,9 @@ function renderDatasetWarnings(warnings) {
       `Failed to load: ${formatPathList(warnings.failed)}`
     );
   }
-  if (warnings.missingPath.length) {
-    messages.push(
-      `Missing list path: ${formatPathList(warnings.missingPath)}`
-    );
-  }
   if (warnings.emptyLists.length) {
     messages.push(
-      `Empty lists: ${formatPathList(warnings.emptyLists)}`
+      `Empty lists at file root: ${formatPathList(warnings.emptyLists)}`
     );
   }
   if (!messages.length) {
@@ -2418,9 +2581,9 @@ async function handleTableRun() {
 
   const spinner = document.getElementById("table-loading");
   await withLoading(spinner, async () => {
-    const dataset = await buildDatasetAcrossFiles(config.path);
+    const dataset = await buildDatasetAcrossFiles(config.filepath_filter);
     if (!dataset.rows.length) {
-      throw new Error("No rows found for the query path.");
+      throw new Error("No rows found for the query.");
     }
     const pivot = buildPivotTable(dataset.rows, config);
     if (output) {
