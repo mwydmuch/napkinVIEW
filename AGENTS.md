@@ -3,7 +3,7 @@
 ## Scope and layout
 - Python server in `napkinview/napkinview.py`, front-end in `napkinview/public/index.html` and `napkinview/public/app.js`.
 - Sample data lives in `examples/`.
-- Saved table configs live in `.napkinview/` at the server root (user data).
+- Saved table queries/configs live in `.napkinview/` at the server root (user data).
 
 ## UI style and design choices
 - Tailwind via CDN with Google fonts (Space Grotesk for display, Work Sans for body).
@@ -17,7 +17,7 @@
 - File explorer with filter, refresh, resizable sidebar, and truncation for long filenames.
 - Multi-select (Ctrl/Cmd or +) comparison: per-file cards plus shared plots; key order follows the first file and missing values show inline.
 - Shared plots for numeric series across selected files; object series allow multi-Y selection.
-- Table & plots creator tab: query language for pivot tables across all files, hierarchical labels, aggregation, formatting, LaTeX output, and save/load configs in `.napkinview/`.
+- Table & plots creator tab: query language for pivot tables across all files, hierarchical labels, aggregation, filters, formatting, LaTeX output (with copy), and save/load queries in `.napkinview/`.
 - Tabs switch between file explorer and table creator; table tab hides the file panels.
 
 ## Implementation notes and gotchas

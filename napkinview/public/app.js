@@ -364,6 +364,10 @@ async function applySelection(paths, activePath, options = {}) {
   }
 
   const spinner = document.getElementById("file-loading");
+  const spinnerText = document.getElementById("file-loading-text");
+  if (spinnerText) {
+    spinnerText.textContent = "Loading file data...";
+  }
   await withLoading(spinner, async () => {
     state.loadErrors = await ensureFilesLoaded(normalized);
   });
@@ -3088,8 +3092,9 @@ function formatLatexCell(value, bold, italic, underscore, dataFormatFn) {
 function buildLatexTable(pivot, format, dataFormatFn, latexSeparators) {
   const colLevels = pivot.colLabels[0] ? pivot.colLabels[0].length : 0;
   const rowLevels = pivot.rowDims.length;
+  const separator = rowLevels ? "|" : "";
   const columnSpec =
-    `${"l".repeat(rowLevels)}${"c".repeat(pivot.colLabels.length)}`;
+    `${"l".repeat(rowLevels)}${separator}${"c".repeat(pivot.colLabels.length)}`;
   const { boldSet, italicSet, underscoreSet } = computeFormatSets(pivot.matrix, format);
   const lines = [];
   lines.push(`\\begin{tabular}{${columnSpec}}`);
@@ -3410,6 +3415,11 @@ async function handleTableRun() {
   if (latexEl) {
     latexEl.textContent = "";
   }
+  const latexCopy = document.getElementById("latex-copy");
+  if (latexCopy) {
+    latexCopy.textContent = "Copy";
+    latexCopy.disabled = true;
+  }
 
   const queryInput = document.getElementById("table-query");
   if (!queryInput) {
@@ -3460,13 +3470,17 @@ async function handleTableRun() {
       );
       output.appendChild(renderPivotPlot(pivot));
     }
+    const latexText = buildLatexTable(
+      pivot,
+      config.format,
+      config.dataFormatFn,
+      config.latex_separators
+    );
     if (latexEl) {
-      latexEl.textContent = buildLatexTable(
-        pivot,
-        config.format,
-        config.dataFormatFn,
-        config.latex_separators
-      );
+      latexEl.textContent = latexText;
+    }
+    if (latexCopy) {
+      latexCopy.disabled = !latexText;
     }
   }).catch((err) => {
     if (error) {
@@ -3654,37 +3668,44 @@ function initLayoutResizeObserver() {
 
 async function refreshFileTree() {
   const button = document.getElementById("refresh-files");
-  const originalLabel = button ? button.textContent : "";
   if (button) {
-    button.textContent = "Refreshing...";
     button.disabled = true;
   }
+  const spinner = document.getElementById("file-loading");
+  const spinnerText = document.getElementById("file-loading-text");
+  if (spinnerText) {
+    spinnerText.textContent = "Loading files...";
+  }
   try {
-    const tree = await fetchJSON("/api/files");
-    state.tree = tree;
-    state.flatFiles = collectFilePaths(tree);
-    updateTableFileCount();
-    const treeEl = document.getElementById("file-tree");
-    treeEl.innerHTML = "";
-    treeEl.appendChild(buildTree(tree, true));
+    await withLoading(spinner, async () => {
+      const tree = await fetchJSON("/api/files");
+      state.tree = tree;
+      state.flatFiles = collectFilePaths(tree);
+      updateTableFileCount();
+      const treeEl = document.getElementById("file-tree");
+      treeEl.innerHTML = "";
+      treeEl.appendChild(buildTree(tree, true));
 
-    const available = new Set(state.flatFiles);
-    const nextSelected = state.selectedPaths.filter((path) => available.has(path));
-    const nextActive = available.has(state.activePath)
-      ? state.activePath
-      : nextSelected[0] || null;
-    await applySelection(nextSelected, nextActive, { force: true });
+      const available = new Set(state.flatFiles);
+      const nextSelected = state.selectedPaths.filter((path) => available.has(path));
+      const nextActive = available.has(state.activePath)
+        ? state.activePath
+        : nextSelected[0] || null;
+      await applySelection(nextSelected, nextActive, { force: true });
 
-    const filterInput = document.getElementById("file-filter");
-    if (filterInput && filterInput.value) {
-      handleFilter({ target: filterInput });
-    }
+      const filterInput = document.getElementById("file-filter");
+      if (filterInput && filterInput.value) {
+        handleFilter({ target: filterInput });
+      }
+    });
   } catch (error) {
     document.getElementById("file-tree").textContent = error.message;
   } finally {
     if (button) {
-      button.textContent = originalLabel || "Refresh";
       button.disabled = false;
+    }
+    if (spinnerText) {
+      spinnerText.textContent = "Loading...";
     }
   }
 }
@@ -3737,6 +3758,29 @@ async function init() {
   const tableQuery = document.getElementById("table-query");
   if (tableQuery && !tableQuery.value.trim()) {
     tableQuery.value = TABLE_DEFAULT_QUERY;
+  }
+
+  const latexCopy = document.getElementById("latex-copy");
+  if (latexCopy) {
+    latexCopy.addEventListener("click", async () => {
+      const latexEl = document.getElementById("table-latex");
+      const text = latexEl ? latexEl.textContent : "";
+      if (!text) {
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        latexCopy.textContent = "Copied!";
+        setTimeout(() => {
+          latexCopy.textContent = "Copy";
+        }, 1500);
+      } catch (error) {
+        latexCopy.textContent = "Copy failed";
+        setTimeout(() => {
+          latexCopy.textContent = "Copy";
+        }, 1500);
+      }
+    });
   }
 
   loadTableConfigs();
