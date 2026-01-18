@@ -1984,15 +1984,22 @@ function compileDataTransform(expression) {
   }
 }
 
-function splitLogicalExpression(text) {
+function tokenizeFilterExpression(text) {
   const tokens = [];
   let buffer = "";
   let depth = 0;
   let quote = null;
   const lower = text.toLowerCase();
 
-  function isWhitespace(char) {
-    return !char || /\s/.test(char);
+  function isBoundary(char) {
+    return !char || /\s/.test(char) || char === "(" || char === ")";
+  }
+
+  function flushBuffer() {
+    if (buffer.trim()) {
+      tokens.push(buffer.trim());
+    }
+    buffer = "";
   }
 
   for (let i = 0; i < text.length; i += 1) {
@@ -2014,40 +2021,39 @@ function splitLogicalExpression(text) {
       buffer += char;
       continue;
     }
-    if (char === "[" || char === "{" || char === "(") {
+    if (char === "[" || char === "{") {
       depth += 1;
       buffer += char;
       continue;
     }
-    if (char === "]" || char === "}" || char === ")") {
+    if (char === "]" || char === "}") {
       depth = Math.max(0, depth - 1);
       buffer += char;
+      continue;
+    }
+    if (depth === 0 && (char === "(" || char === ")")) {
+      flushBuffer();
+      tokens.push(char);
       continue;
     }
     if (depth === 0) {
       if (
         lower.startsWith("and", i) &&
-        isWhitespace(text[i - 1]) &&
-        isWhitespace(text[i + 3])
+        isBoundary(text[i - 1]) &&
+        isBoundary(text[i + 3])
       ) {
-        if (buffer.trim()) {
-          tokens.push(buffer.trim());
-        }
+        flushBuffer();
         tokens.push("and");
-        buffer = "";
         i += 2;
         continue;
       }
       if (
         lower.startsWith("or", i) &&
-        isWhitespace(text[i - 1]) &&
-        isWhitespace(text[i + 2])
+        isBoundary(text[i - 1]) &&
+        isBoundary(text[i + 2])
       ) {
-        if (buffer.trim()) {
-          tokens.push(buffer.trim());
-        }
+        flushBuffer();
         tokens.push("or");
-        buffer = "";
         i += 1;
         continue;
       }
@@ -2055,9 +2061,7 @@ function splitLogicalExpression(text) {
     buffer += char;
   }
 
-  if (buffer.trim()) {
-    tokens.push(buffer.trim());
-  }
+  flushBuffer();
   return tokens;
 }
 
@@ -2134,17 +2138,11 @@ function compileFilterExpression(text) {
   if (!trimmed) {
     return null;
   }
-  const tokens = splitLogicalExpression(trimmed);
-  const predicates = [];
-  const operators = [];
+  const tokens = tokenizeFilterExpression(trimmed);
+  let index = 0;
 
-  tokens.forEach((token) => {
-    if (token === "and" || token === "or") {
-      operators.push(token);
-      return;
-    }
-    const condition = parseFilterCondition(token);
-    predicates.push((item, context) => {
+  function buildPredicate(condition) {
+    return (item, context) => {
       const path = condition.path;
       const resolvedPath = applyTemplate(path, context, "filter");
       const left =
@@ -2168,27 +2166,55 @@ function compileFilterExpression(text) {
         return compareValues(left, condition.value, condition.op);
       }
       return true;
-    });
-  });
-
-  if (predicates.length === 0) {
-    return null;
-  }
-  if (operators.length !== predicates.length - 1) {
-    throw new Error("Invalid filter expression. Use 'and'/'or' between clauses.");
+    };
   }
 
-  return (item, context) => {
-    let result = predicates[0](item, context);
-    for (let idx = 0; idx < operators.length; idx += 1) {
-      if (operators[idx] === "and") {
-        result = result && predicates[idx + 1](item, context);
-      } else {
-        result = result || predicates[idx + 1](item, context);
-      }
+  function parseExpression() {
+    let left = parseTerm();
+    while (tokens[index] === "or") {
+      index += 1;
+      const right = parseTerm();
+      const prev = left;
+      left = (item, context) => prev(item, context) || right(item, context);
     }
-    return result;
-  };
+    return left;
+  }
+
+  function parseTerm() {
+    let left = parseFactor();
+    while (tokens[index] === "and") {
+      index += 1;
+      const right = parseFactor();
+      const prev = left;
+      left = (item, context) => prev(item, context) && right(item, context);
+    }
+    return left;
+  }
+
+  function parseFactor() {
+    const token = tokens[index];
+    if (token === "(") {
+      index += 1;
+      const expr = parseExpression();
+      if (tokens[index] !== ")") {
+        throw new Error("Unmatched '(' in filter.");
+      }
+      index += 1;
+      return expr;
+    }
+    if (!token || token === "and" || token === "or" || token === ")") {
+      throw new Error("Invalid filter expression near parentheses.");
+    }
+    index += 1;
+    const condition = parseFilterCondition(token);
+    return buildPredicate(condition);
+  }
+
+  const predicate = parseExpression();
+  if (index < tokens.length) {
+    throw new Error("Unexpected tokens at end of filter expression.");
+  }
+  return predicate;
 }
 
 function valuesEqual(left, right) {
