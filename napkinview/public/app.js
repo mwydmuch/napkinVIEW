@@ -1675,10 +1675,15 @@ const TABLE_DEFAULT_QUERY = [
   "filter=",
   "agg=avg",
   "data_transform=",
-  "format.bold=min",
-  "format.italic=max",
-  "format.underscore=",
-  "format.scope=column",
+  "format_bold=min",
+  "format_italic=max",
+  "format_underscore=",
+  "format_scope=column",
+  "data_format=",
+  "remove_empty_rows=false",
+  "remove_empty_columns=false",
+  "table_separator=true",
+  "latex_separators=false",
 ].join("\n");
 
 function average(values) {
@@ -1780,6 +1785,23 @@ function splitCommaList(value) {
 
 function parseList(value) {
   return splitCommaList(value).map((item) => item.trim()).filter(Boolean);
+}
+
+function parseBoolean(value, label) {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return false;
+  }
+  if (["true", "1", "yes", "y"].includes(trimmed)) {
+    return true;
+  }
+  if (["false", "0", "no", "n"].includes(trimmed)) {
+    return false;
+  }
+  throw new Error(`${label} must be true or false.`);
 }
 
 function parseValue(raw) {
@@ -2226,12 +2248,31 @@ function parseTableQuery(text) {
     filter: "",
     agg: "avg",
     data_transform: "",
+    data_format: "",
+    remove_empty_rows: false,
+    remove_empty_columns: false,
+    table_separator: true,
+    latex_separators: false,
     format: {
-      bold: null,
-      italic: null,
-      underscore: null,
+      bold: [],
+      italic: [],
+      underscore: [],
       scope: "column",
     },
+  };
+
+  const formatModes = ["max", "min", "max2nd", "min2nd"];
+  const parseFormatModes = (rawValue) => {
+    if (!rawValue) {
+      return [];
+    }
+    const values = parseList(rawValue).map((value) => value.toLowerCase());
+    const unique = Array.from(new Set(values));
+    const invalid = unique.filter((value) => !formatModes.includes(value));
+    if (invalid.length) {
+      throw new Error(`Unsupported format mode(s): ${invalid.join(", ")}`);
+    }
+    return unique;
   };
 
   text.split(/\r?\n/).forEach((line) => {
@@ -2274,15 +2315,35 @@ function parseTableQuery(text) {
       case "data_transform":
         config.data_transform = rawValue;
         break;
+      case "data_format":
+        config.data_format = rawValue;
+        break;
+      case "remove_empty_rows":
+        config.remove_empty_rows = parseBoolean(rawValue, "remove_empty_rows");
+        break;
+      case "remove_empty_columns":
+        config.remove_empty_columns = parseBoolean(rawValue, "remove_empty_columns");
+        break;
+      case "table_separator":
+        config.table_separator = parseBoolean(rawValue, "table_separator");
+        break;
+      case "latex_separators":
+      case "latex_seperators":
+        config.latex_separators = parseBoolean(rawValue, "latex_separators");
+        break;
+      case "format_bold":
       case "format.bold":
-        config.format.bold = rawValue ? rawValue.toLowerCase() : null;
+        config.format.bold = parseFormatModes(rawValue);
         break;
+      case "format_italic":
       case "format.italic":
-        config.format.italic = rawValue ? rawValue.toLowerCase() : null;
+        config.format.italic = parseFormatModes(rawValue);
         break;
+      case "format_underscore":
       case "format.underscore":
-        config.format.underscore = rawValue ? rawValue.toLowerCase() : null;
+        config.format.underscore = parseFormatModes(rawValue);
         break;
+      case "format_scope":
       case "format.scope":
         config.format.scope = rawValue ? rawValue.toLowerCase() : "column";
         break;
@@ -2350,22 +2411,13 @@ function parseTableQuery(text) {
     transformFn = compileDataTransform(config.data_transform);
   }
 
-  const formatModes = ["max", "min", "max2nd", "min2nd"];
-
-  if (config.format.bold && !formatModes.includes(config.format.bold)) {
-    throw new Error("format.bold must be max, min, max2nd, or min2nd.");
-  }
-
-  if (config.format.italic && !formatModes.includes(config.format.italic)) {
-    throw new Error("format.italic must be max, min, max2nd, or min2nd.");
-  }
-
-  if (config.format.underscore && !formatModes.includes(config.format.underscore)) {
-    throw new Error("format.underscore must be max, min, max2nd, or min2nd.");
+  let dataFormatFn = null;
+  if (config.data_format.trim()) {
+    dataFormatFn = compileDataFormat(config.data_format);
   }
 
   if (!["row", "column", "table"].includes(config.format.scope)) {
-    throw new Error("format.scope must be row, column, or table.");
+    throw new Error("format_scope must be row, column, or table.");
   }
 
   config.rowDims = rowDims;
@@ -2373,6 +2425,7 @@ function parseTableQuery(text) {
   config.customDims = customDims;
   config.filterFn = filterFn;
   config.dataTransformFn = transformFn;
+  config.dataFormatFn = dataFormatFn;
 
   return config;
 }
@@ -2419,6 +2472,50 @@ function aggregateValues(values, agg) {
   }
   const numeric = values.filter((value) => Number.isFinite(value));
   return AGGREGATORS[agg](numeric);
+}
+
+function isEmptyCell(value) {
+  return value === null || value === undefined;
+}
+
+function prunePivot(pivot, options) {
+  const removeRows = options.remove_empty_rows;
+  const removeCols = options.remove_empty_columns;
+  if (!removeRows && !removeCols) {
+    return pivot;
+  }
+
+  let rowIndices = pivot.rowLabels.map((_, idx) => idx);
+  if (removeRows) {
+    rowIndices = rowIndices.filter((rowIdx) =>
+      pivot.matrix[rowIdx].some((value) => !isEmptyCell(value))
+    );
+  }
+
+  const matrixAfterRows = rowIndices.map((rowIdx) => pivot.matrix[rowIdx]);
+  let colIndices = pivot.colLabels.map((_, idx) => idx);
+  if (removeCols) {
+    colIndices = colIndices.filter((colIdx) =>
+      matrixAfterRows.some((row) => !isEmptyCell(row[colIdx]))
+    );
+  }
+
+  const nextMatrix = rowIndices.map((rowIdx) =>
+    colIndices.map((colIdx) => pivot.matrix[rowIdx][colIdx])
+  );
+  const nextRowLabels = rowIndices.map((rowIdx) => pivot.rowLabels[rowIdx]);
+  const nextColLabels = colIndices.map((colIdx) => pivot.colLabels[colIdx]);
+
+  if (!nextRowLabels.length || !nextColLabels.length) {
+    throw new Error("No data left after removing empty rows/columns.");
+  }
+
+  return {
+    ...pivot,
+    rowLabels: nextRowLabels,
+    colLabels: nextColLabels,
+    matrix: nextMatrix,
+  };
 }
 
 function dimensionLabel(dim) {
@@ -2579,7 +2676,7 @@ function buildPivotTable(list, config) {
     });
   });
 
-  return {
+  const pivot = {
     rowDims: rows,
     colDims: cols,
     valueKeys,
@@ -2587,6 +2684,11 @@ function buildPivotTable(list, config) {
     colLabels,
     matrix,
   };
+
+  return prunePivot(pivot, {
+    remove_empty_rows: config.remove_empty_rows,
+    remove_empty_columns: config.remove_empty_columns,
+  });
 }
 
 function labelToText(labels) {
@@ -2667,7 +2769,7 @@ function computeFormatSets(matrix, format) {
     resolver(best, set);
   }
 
-  function applyScope(set, mode) {
+  function applyScopeForMode(set, mode) {
     if (!mode) {
       return;
     }
@@ -2709,24 +2811,60 @@ function computeFormatSets(matrix, format) {
     }
   }
 
-  applyScope(boldSet, format.bold);
-  applyScope(italicSet, format.italic);
-  applyScope(underscoreSet, format.underscore);
+  function applyModes(set, modes) {
+    if (!modes || !modes.length) {
+      return;
+    }
+    modes.forEach((mode) => applyScopeForMode(set, mode));
+  }
+
+  applyModes(boldSet, format.bold);
+  applyModes(italicSet, format.italic);
+  applyModes(underscoreSet, format.underscore);
 
   return { boldSet, italicSet, underscoreSet };
 }
 
-function formatCellValue(value) {
+function compileDataFormat(spec) {
+  const trimmed = spec.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const match = trimmed.match(/^([0 ])?(\d+)?(?:\.(\d+))?f$/);
+  if (!match) {
+    throw new Error("data_format must look like .2f or 06.2f.");
+  }
+  const padChar = match[1] === "0" ? "0" : " ";
+  const width = match[2] ? Number(match[2]) : null;
+  const precision = match[3] !== undefined ? Number(match[3]) : 0;
+  return (value) => {
+    if (!Number.isFinite(value)) {
+      return formatNumber(value);
+    }
+    let text = value.toFixed(precision);
+    if (width && text.length < width) {
+      const padLen = width - text.length;
+      if (padChar === "0" && text.startsWith("-")) {
+        text = `-${padChar.repeat(padLen)}${text.slice(1)}`;
+      } else {
+        text = `${padChar.repeat(padLen)}${text}`;
+      }
+    }
+    return text;
+  };
+}
+
+function formatCellValue(value, dataFormatFn) {
   if (value === null || value === undefined) {
     return "--";
   }
   if (typeof value === "number") {
-    return formatNumber(value);
+    return dataFormatFn ? dataFormatFn(value) : formatNumber(value);
   }
   return formatValue(value);
 }
 
-function renderPivotTable(pivot, format) {
+function renderPivotTable(pivot, format, dataFormatFn, tableSeparator) {
   const wrap = document.createElement("div");
   wrap.className = "overflow-x-auto";
 
@@ -2740,10 +2878,15 @@ function renderPivotTable(pivot, format) {
   for (let level = 0; level < colLevels; level += 1) {
     const tr = document.createElement("tr");
     if (level === 0 && rowLevels) {
-      pivot.rowDims.forEach((label) => {
+      pivot.rowDims.forEach((label, rowIdx) => {
         const th = document.createElement("th");
-        th.className =
+        const baseClass =
           "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
+        const sepClass =
+          tableSeparator && rowIdx === rowLevels - 1
+            ? " border-r border-slate-200/70 dark:border-slate-700/60"
+            : "";
+        th.className = `${baseClass}${sepClass}`;
         th.textContent = label;
         th.rowSpan = colLevels;
         tr.appendChild(th);
@@ -2751,10 +2894,15 @@ function renderPivotTable(pivot, format) {
     }
 
     const groups = columnGroups(pivot.colLabels, level);
-    groups.forEach((group) => {
+    groups.forEach((group, groupIdx) => {
       const th = document.createElement("th");
-      th.className =
+      const baseClass =
         "border-b border-slate-200/70 px-2 py-2 text-left text-xs uppercase tracking-[0.2em] text-slate-500 dark:border-slate-700/60 dark:text-slate-400";
+      const sepClass =
+        tableSeparator && rowLevels && groupIdx === 0
+          ? " border-l border-slate-200/70 dark:border-slate-700/60"
+          : "";
+      th.className = `${baseClass}${sepClass}`;
       th.textContent = group.label || "--";
       th.colSpan = group.span;
       tr.appendChild(th);
@@ -2776,8 +2924,13 @@ function renderPivotTable(pivot, format) {
         return;
       }
       const th = document.createElement("th");
-      th.className =
+      const baseClass =
         "border-b border-slate-200/70 px-2 py-2 text-left text-sm font-semibold text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
+      const sepClass =
+        tableSeparator && level === rowLevels - 1
+          ? " border-r border-slate-200/70 dark:border-slate-700/60"
+          : "";
+      th.className = `${baseClass}${sepClass}`;
       th.textContent = rowLabel[level] || "--";
       th.rowSpan = span;
       tr.appendChild(th);
@@ -2785,10 +2938,15 @@ function renderPivotTable(pivot, format) {
 
     pivot.colLabels.forEach((_, colIdx) => {
       const td = document.createElement("td");
-      td.className =
+      const baseClass =
         "border-b border-slate-200/70 px-2 py-2 text-sm text-slate-700 dark:border-slate-700/60 dark:text-slate-200";
+      const sepClass =
+        tableSeparator && rowLevels && colIdx === 0
+          ? " border-l border-slate-200/70 dark:border-slate-700/60"
+          : "";
+      td.className = `${baseClass}${sepClass}`;
       const key = `${rowIdx}|${colIdx}`;
-      const cellValue = formatCellValue(pivot.matrix[rowIdx][colIdx]);
+      const cellValue = formatCellValue(pivot.matrix[rowIdx][colIdx], dataFormatFn);
       const span = document.createElement("span");
       span.textContent = cellValue;
       if (boldSet.has(key)) {
@@ -2887,8 +3045,8 @@ function escapeLatex(value) {
     .replace(/\^/g, "\\textasciicircum{}");
 }
 
-function formatLatexCell(value, bold, italic, underscore) {
-  let text = escapeLatex(formatCellValue(value));
+function formatLatexCell(value, bold, italic, underscore, dataFormatFn) {
+  let text = escapeLatex(formatCellValue(value, dataFormatFn));
   if (italic) {
     text = `\\textit{${text}}`;
   }
@@ -2901,7 +3059,7 @@ function formatLatexCell(value, bold, italic, underscore) {
   return text;
 }
 
-function buildLatexTable(pivot, format) {
+function buildLatexTable(pivot, format, dataFormatFn, latexSeparators) {
   const colLevels = pivot.colLabels[0] ? pivot.colLabels[0].length : 0;
   const rowLevels = pivot.rowDims.length;
   const columnSpec =
@@ -2909,7 +3067,11 @@ function buildLatexTable(pivot, format) {
   const { boldSet, italicSet, underscoreSet } = computeFormatSets(pivot.matrix, format);
   const lines = [];
   lines.push(`\\begin{tabular}{${columnSpec}}`);
-  lines.push("\\hline");
+  if (latexSeparators) {
+    lines.push("\\toprule");
+  } else {
+    lines.push("\\hline");
+  }
 
   for (let level = 0; level < colLevels; level += 1) {
     const parts = [];
@@ -2934,7 +3096,11 @@ function buildLatexTable(pivot, format) {
     lines.push(`${parts.join(" & ")} \\\\`);
   }
 
-  lines.push("\\hline");
+  if (latexSeparators) {
+    lines.push("\\midrule");
+  } else {
+    lines.push("\\hline");
+  }
 
   const rowSpanMaps = pivot.rowDims.map((_, level) => rowSpans(pivot.rowLabels, level));
   pivot.rowLabels.forEach((rowLabel, rowIdx) => {
@@ -2955,14 +3121,19 @@ function buildLatexTable(pivot, format) {
         pivot.matrix[rowIdx][colIdx],
         boldSet.has(key),
         italicSet.has(key),
-        underscoreSet.has(key)
+        underscoreSet.has(key),
+        dataFormatFn
       );
       parts.push(cell);
     });
     lines.push(`${parts.join(" & ")} \\\\`);
   });
 
-  lines.push("\\hline");
+  if (latexSeparators) {
+    lines.push("\\bottomrule");
+  } else {
+    lines.push("\\hline");
+  }
   lines.push("\\end{tabular}");
   return lines.join("\n");
 }
@@ -3086,6 +3257,7 @@ async function buildDatasetAcrossFiles(filepathFilter) {
 
   return {
     rows,
+    matchedPaths: targets,
     warnings: {
       failed,
       emptyLists,
@@ -3117,6 +3289,76 @@ function renderDatasetWarnings(warnings) {
     note.appendChild(line);
   });
   return note;
+}
+
+function collectFilteredFiles(rows, config) {
+  const filterFn = config.filterFn || null;
+  if (!filterFn) {
+    const all = new Set();
+    rows.forEach((row) => {
+      if (row && row.__file__) {
+        all.add(row.__file__);
+      }
+    });
+    return all;
+  }
+  const contexts = buildCustomContexts(config.customDims || []);
+  const filtered = new Set();
+  rows.forEach((row) => {
+    if (!isPlainObject(row)) {
+      return;
+    }
+    const filePath = row.__file__;
+    if (!filePath) {
+      return;
+    }
+    for (const context of contexts) {
+      if (filterFn(row, context)) {
+        filtered.add(filePath);
+        break;
+      }
+    }
+  });
+  return filtered;
+}
+
+function renderTableFileStats(matchedPaths, filteredPaths) {
+  const wrap = document.createElement("div");
+  wrap.className =
+    "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs text-slate-600 space-y-2 dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-slate-200";
+
+  const summary = document.createElement("div");
+  summary.textContent = `Files matched: ${matchedPaths.length}. After filter: ${filteredPaths.length}.`;
+  wrap.appendChild(summary);
+
+  const details = document.createElement("details");
+  const summaryEl = document.createElement("summary");
+  summaryEl.className = "cursor-pointer font-semibold text-slate-700 dark:text-slate-200";
+  summaryEl.textContent = "Show file list";
+  details.appendChild(summaryEl);
+
+  const matchedHeading = document.createElement("div");
+  matchedHeading.className = "mt-2 text-xs font-semibold text-slate-700 dark:text-slate-200";
+  matchedHeading.textContent = "Matched filepath_filter";
+  details.appendChild(matchedHeading);
+  matchedPaths.forEach((path) => {
+    const line = document.createElement("div");
+    line.textContent = path;
+    details.appendChild(line);
+  });
+
+  const filteredHeading = document.createElement("div");
+  filteredHeading.className = "mt-2 text-xs font-semibold text-slate-700 dark:text-slate-200";
+  filteredHeading.textContent = "After filter";
+  details.appendChild(filteredHeading);
+  filteredPaths.forEach((path) => {
+    const line = document.createElement("div");
+    line.textContent = path;
+    details.appendChild(line);
+  });
+
+  wrap.appendChild(details);
+  return wrap;
 }
 
 async function handleTableRun() {
@@ -3163,15 +3405,31 @@ async function handleTableRun() {
     }
     const pivot = buildPivotTable(dataset.rows, config);
     if (output) {
+      const matchedPaths = dataset.matchedPaths || [];
+      const filteredSet = collectFilteredFiles(dataset.rows, config);
+      const filteredPaths = matchedPaths.filter((path) => filteredSet.has(path));
+      output.appendChild(renderTableFileStats(matchedPaths, filteredPaths));
       const warnings = renderDatasetWarnings(dataset.warnings);
       if (warnings) {
         output.appendChild(warnings);
       }
-      output.appendChild(renderPivotTable(pivot, config.format));
+      output.appendChild(
+        renderPivotTable(
+          pivot,
+          config.format,
+          config.dataFormatFn,
+          config.table_separator
+        )
+      );
       output.appendChild(renderPivotPlot(pivot));
     }
     if (latexEl) {
-      latexEl.textContent = buildLatexTable(pivot, config.format);
+      latexEl.textContent = buildLatexTable(
+        pivot,
+        config.format,
+        config.dataFormatFn,
+        config.latex_separators
+      );
     }
   }).catch((err) => {
     if (error) {
