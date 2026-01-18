@@ -1672,7 +1672,9 @@ const TABLE_DEFAULT_QUERY = [
   "values=metrics/0/train_loss,metrics/0/val_loss",
   "grouping=",
   "grouping_agg=",
+  "filter=",
   "agg=avg",
+  "data_transform=",
   "format.bold=min",
   "format.italic=max",
   "format.underscore=",
@@ -1723,14 +1725,178 @@ const AGGREGATORS = {
   last: (values) => (values.length ? values[values.length - 1] : null),
 };
 
-function parseList(value) {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+function splitCommaList(value) {
+  const items = [];
+  let buffer = "";
+  let depth = 0;
+  let quote = null;
+
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i];
+    if (quote) {
+      if (char === "\\" && i + 1 < value.length) {
+        buffer += char + value[i + 1];
+        i += 1;
+        continue;
+      }
+      if (char === quote) {
+        quote = null;
+      }
+      buffer += char;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      buffer += char;
+      continue;
+    }
+    if (char === "[" || char === "{" || char === "(") {
+      depth += 1;
+      buffer += char;
+      continue;
+    }
+    if (char === "]" || char === "}" || char === ")") {
+      depth = Math.max(0, depth - 1);
+      buffer += char;
+      continue;
+    }
+    if (char === "," && depth === 0) {
+      const trimmed = buffer.trim();
+      if (trimmed) {
+        items.push(trimmed);
+      }
+      buffer = "";
+      continue;
+    }
+    buffer += char;
+  }
+
+  const trimmed = buffer.trim();
+  if (trimmed) {
+    items.push(trimmed);
+  }
+  return items;
 }
 
-function compileFilepathRegex(pattern) {
+function parseList(value) {
+  return splitCommaList(value).map((item) => item.trim()).filter(Boolean);
+}
+
+function parseValue(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const quoted =
+    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"'));
+  if (quoted) {
+    const inner = trimmed.slice(1, -1);
+    return inner.replace(/\\(['"\\])/g, "$1");
+  }
+  if (trimmed === "true") {
+    return true;
+  }
+  if (trimmed === "false") {
+    return false;
+  }
+  if (trimmed === "null") {
+    return null;
+  }
+  const numeric = Number(trimmed);
+  if (!Number.isNaN(numeric) && trimmed !== "") {
+    return numeric;
+  }
+  return trimmed;
+}
+
+function parseCustomDimension(token) {
+  const trimmed = token.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1).trim();
+  const match = inner.match(/^([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+)$/i);
+  if (!match) {
+    throw new Error(`Invalid custom dimension: ${token}`);
+  }
+  const name = match[1];
+  const listRaw = match[2].trim();
+  if (!listRaw.startsWith("[") || !listRaw.endsWith("]")) {
+    throw new Error(`Custom dimension list must use [..]: ${token}`);
+  }
+  const values = splitCommaList(listRaw.slice(1, -1)).map(parseValue).filter((value) => value !== "");
+  if (!values.length) {
+    throw new Error(`Custom dimension list is empty: ${token}`);
+  }
+  return { type: "custom", name, values };
+}
+
+function parseDimensionList(tokens) {
+  return tokens.map((token) => {
+    const custom = parseCustomDimension(token);
+    if (custom) {
+      return custom;
+    }
+    return { type: "field", key: token };
+  });
+}
+
+function collectCustomDims(rowDims, colDims) {
+  const map = new Map();
+  [...rowDims, ...colDims].forEach((dim) => {
+    if (dim.type !== "custom") {
+      return;
+    }
+    if (map.has(dim.name)) {
+      const existing = map.get(dim.name).values;
+      const same =
+        existing.length === dim.values.length &&
+        existing.every((value, idx) => value === dim.values[idx]);
+      if (!same) {
+        throw new Error(`Custom dimension ${dim.name} has conflicting values.`);
+      }
+      return;
+    }
+    map.set(dim.name, dim);
+  });
+  return Array.from(map.values());
+}
+
+function extractTemplateKeys(text) {
+  const keys = new Set();
+  const matcher = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+  let match = matcher.exec(text);
+  while (match) {
+    keys.add(match[1]);
+    match = matcher.exec(text);
+  }
+  return Array.from(keys);
+}
+
+function validateTemplateUsage(entries, customKeys, label) {
+  entries.forEach((entry) => {
+    extractTemplateKeys(entry).forEach((key) => {
+      if (!customKeys.has(key)) {
+        throw new Error(`Unknown template key ${key} in ${label}: ${entry}`);
+      }
+    });
+  });
+}
+
+function applyTemplate(text, context, label) {
+  if (!text.includes("{")) {
+    return text;
+  }
+  return text.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, key) => {
+    if (!context || !(key in context)) {
+      throw new Error(`Missing template value for ${key}${label ? ` in ${label}` : ""}.`);
+    }
+    return String(context[key]);
+  });
+}
+
+function compileRegex(pattern) {
   const trimmed = pattern.trim();
   if (!trimmed) {
     return null;
@@ -1744,6 +1910,311 @@ function compileFilepathRegex(pattern) {
   return new RegExp(trimmed);
 }
 
+function compileFilepathRegex(pattern) {
+  return compileRegex(pattern);
+}
+
+function buildCustomContexts(customDims) {
+  if (!customDims.length) {
+    return [{}];
+  }
+  let contexts = [{}];
+  customDims.forEach((dim) => {
+    const next = [];
+    contexts.forEach((context) => {
+      dim.values.forEach((value) => {
+        next.push({ ...context, [dim.name]: value });
+      });
+    });
+    contexts = next;
+  });
+  return contexts;
+}
+
+function roundNumber(value, digits = 0) {
+  if (!Number.isFinite(value)) {
+    return value;
+  }
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function compileDataTransform(expression) {
+  const trimmed = expression.trim();
+  if (!trimmed) {
+    return null;
+  }
+  let arg = "x";
+  let body = trimmed;
+  if (trimmed.startsWith("lambda")) {
+    const match = trimmed.match(/^lambda\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*(.+)$/);
+    if (!match) {
+      throw new Error("data_transform lambda must look like: lambda x: expression");
+    }
+    arg = match[1];
+    body = match[2];
+  }
+  try {
+    const fn = new Function(arg, "round", `return (${body});`);
+    return (value) => fn(value, roundNumber);
+  } catch (error) {
+    throw new Error(`Invalid data_transform: ${error.message}`);
+  }
+}
+
+function splitLogicalExpression(text) {
+  const tokens = [];
+  let buffer = "";
+  let depth = 0;
+  let quote = null;
+  const lower = text.toLowerCase();
+
+  function isWhitespace(char) {
+    return !char || /\s/.test(char);
+  }
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quote) {
+      if (char === "\\" && i + 1 < text.length) {
+        buffer += char + text[i + 1];
+        i += 1;
+        continue;
+      }
+      if (char === quote) {
+        quote = null;
+      }
+      buffer += char;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      buffer += char;
+      continue;
+    }
+    if (char === "[" || char === "{" || char === "(") {
+      depth += 1;
+      buffer += char;
+      continue;
+    }
+    if (char === "]" || char === "}" || char === ")") {
+      depth = Math.max(0, depth - 1);
+      buffer += char;
+      continue;
+    }
+    if (depth === 0) {
+      if (
+        lower.startsWith("and", i) &&
+        isWhitespace(text[i - 1]) &&
+        isWhitespace(text[i + 3])
+      ) {
+        if (buffer.trim()) {
+          tokens.push(buffer.trim());
+        }
+        tokens.push("and");
+        buffer = "";
+        i += 2;
+        continue;
+      }
+      if (
+        lower.startsWith("or", i) &&
+        isWhitespace(text[i - 1]) &&
+        isWhitespace(text[i + 2])
+      ) {
+        if (buffer.trim()) {
+          tokens.push(buffer.trim());
+        }
+        tokens.push("or");
+        buffer = "";
+        i += 1;
+        continue;
+      }
+    }
+    buffer += char;
+  }
+
+  if (buffer.trim()) {
+    tokens.push(buffer.trim());
+  }
+  return tokens;
+}
+
+function parseFilterList(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    throw new Error(`Filter list must use [..]: ${raw}`);
+  }
+  return splitCommaList(trimmed.slice(1, -1))
+    .map(parseValue)
+    .filter((value) => value !== "");
+}
+
+function parseFilterCondition(text) {
+  const trimmed = text.trim();
+  const notInMatch = trimmed.match(/^(.+?)\s+not\s+in\s+(.+)$/i);
+  if (notInMatch) {
+    return {
+      type: "in",
+      negate: true,
+      path: notInMatch[1].trim(),
+      values: parseFilterList(notInMatch[2]),
+    };
+  }
+  const inMatch = trimmed.match(/^(.+?)\s+in\s+(.+)$/i);
+  if (inMatch) {
+    return {
+      type: "in",
+      negate: false,
+      path: inMatch[1].trim(),
+      values: parseFilterList(inMatch[2]),
+    };
+  }
+  const notMatches = trimmed.match(/^(.+?)\s+not\s+matches\s+(.+)$/i);
+  if (notMatches) {
+    const regex = compileRegex(notMatches[2].trim());
+    if (!regex) {
+      throw new Error("Filter matches requires a non-empty regex.");
+    }
+    return {
+      type: "matches",
+      negate: true,
+      path: notMatches[1].trim(),
+      regex,
+    };
+  }
+  const matches = trimmed.match(/^(.+?)\s+matches\s+(.+)$/i);
+  if (matches) {
+    const regex = compileRegex(matches[2].trim());
+    if (!regex) {
+      throw new Error("Filter matches requires a non-empty regex.");
+    }
+    return {
+      type: "matches",
+      negate: false,
+      path: matches[1].trim(),
+      regex,
+    };
+  }
+  const compare = trimmed.match(/^(.+?)\s*(==|=|!=|>=|<=|>|<)\s*(.+)$/);
+  if (compare) {
+    return {
+      type: "compare",
+      path: compare[1].trim(),
+      op: compare[2],
+      value: parseValue(compare[3]),
+    };
+  }
+  throw new Error(`Invalid filter condition: ${text}`);
+}
+
+function compileFilterExpression(text) {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const tokens = splitLogicalExpression(trimmed);
+  const predicates = [];
+  const operators = [];
+
+  tokens.forEach((token) => {
+    if (token === "and" || token === "or") {
+      operators.push(token);
+      return;
+    }
+    const condition = parseFilterCondition(token);
+    predicates.push((item, context) => {
+      const path = condition.path;
+      const resolvedPath = applyTemplate(path, context, "filter");
+      const left =
+        context && Object.prototype.hasOwnProperty.call(context, resolvedPath)
+          ? context[resolvedPath]
+          : fieldValue(item, resolvedPath);
+
+      if (condition.type === "in") {
+        const matched = condition.values.some((value) => valuesEqual(left, value));
+        return condition.negate ? !matched : matched;
+      }
+      if (condition.type === "matches") {
+        const matched =
+          left !== undefined &&
+          left !== null &&
+          condition.regex &&
+          condition.regex.test(String(left));
+        return condition.negate ? !matched : matched;
+      }
+      if (condition.type === "compare") {
+        return compareValues(left, condition.value, condition.op);
+      }
+      return true;
+    });
+  });
+
+  if (predicates.length === 0) {
+    return null;
+  }
+  if (operators.length !== predicates.length - 1) {
+    throw new Error("Invalid filter expression. Use 'and'/'or' between clauses.");
+  }
+
+  return (item, context) => {
+    let result = predicates[0](item, context);
+    for (let idx = 0; idx < operators.length; idx += 1) {
+      if (operators[idx] === "and") {
+        result = result && predicates[idx + 1](item, context);
+      } else {
+        result = result || predicates[idx + 1](item, context);
+      }
+    }
+    return result;
+  };
+}
+
+function valuesEqual(left, right) {
+  if (right === null || right === undefined) {
+    return left === right;
+  }
+  if (typeof right === "number") {
+    const leftNum = Number(left);
+    return Number.isFinite(leftNum) && leftNum === right;
+  }
+  if (typeof right === "boolean") {
+    if (typeof left === "boolean") {
+      return left === right;
+    }
+    if (left === "true" || left === "false") {
+      return (left === "true") === right;
+    }
+    return false;
+  }
+  return String(left) === String(right);
+}
+
+function compareValues(left, right, op) {
+  if (op === "=" || op === "==") {
+    return valuesEqual(left, right);
+  }
+  if (op === "!=") {
+    return !valuesEqual(left, right);
+  }
+  const leftNum = Number(left);
+  const rightNum = Number(right);
+  if (!Number.isFinite(leftNum) || !Number.isFinite(rightNum)) {
+    return false;
+  }
+  if (op === ">") {
+    return leftNum > rightNum;
+  }
+  if (op === "<") {
+    return leftNum < rightNum;
+  }
+  if (op === ">=") {
+    return leftNum >= rightNum;
+  }
+  if (op === "<=") {
+    return leftNum <= rightNum;
+  }
+  return false;
+}
 function parseTableQuery(text) {
   const config = {
     filepath_filter: "",
@@ -1752,7 +2223,9 @@ function parseTableQuery(text) {
     values: [],
     grouping: [],
     grouping_agg: null,
+    filter: "",
     agg: "avg",
+    data_transform: "",
     format: {
       bold: null,
       italic: null,
@@ -1792,8 +2265,14 @@ function parseTableQuery(text) {
       case "grouping_agg":
         config.grouping_agg = rawValue ? rawValue.toLowerCase() : null;
         break;
+      case "filter":
+        config.filter = rawValue;
+        break;
       case "agg":
         config.agg = rawValue.toLowerCase();
+        break;
+      case "data_transform":
+        config.data_transform = rawValue;
         break;
       case "format.bold":
         config.format.bold = rawValue ? rawValue.toLowerCase() : null;
@@ -1824,12 +2303,51 @@ function parseTableQuery(text) {
     throw new Error(`Unsupported grouping_agg: ${config.grouping_agg}`);
   }
 
+  const rowDims = parseDimensionList(config.rows);
+  const colDims = parseDimensionList(config.cols);
+  const customDims = collectCustomDims(rowDims, colDims);
+  const customKeys = new Set(customDims.map((dim) => dim.name));
+  const dimTemplates = [...rowDims, ...colDims]
+    .filter((dim) => dim.type === "field")
+    .map((dim) => dim.key);
+
+  if (customKeys.size) {
+    validateTemplateUsage(dimTemplates, customKeys, "rows/cols");
+    validateTemplateUsage(config.values, customKeys, "values");
+    validateTemplateUsage(config.grouping, customKeys, "grouping");
+    if (config.filter.trim()) {
+      validateTemplateUsage([config.filter], customKeys, "filter");
+    }
+  } else {
+    const allTemplates = [
+      ...dimTemplates,
+      ...config.values,
+      ...config.grouping,
+      ...(config.filter.trim() ? [config.filter] : []),
+    ];
+    validateTemplateUsage(allTemplates, customKeys, "query");
+  }
+
   if (config.filepath_filter.trim()) {
     try {
       compileFilepathRegex(config.filepath_filter);
     } catch (error) {
       throw new Error(`Invalid filepath_filter regex: ${error.message}`);
     }
+  }
+
+  let filterFn = null;
+  if (config.filter.trim()) {
+    try {
+      filterFn = compileFilterExpression(config.filter);
+    } catch (error) {
+      throw new Error(`Invalid filter: ${error.message}`);
+    }
+  }
+
+  let transformFn = null;
+  if (config.data_transform.trim()) {
+    transformFn = compileDataTransform(config.data_transform);
   }
 
   const formatModes = ["max", "min", "max2nd", "min2nd"];
@@ -1849,6 +2367,12 @@ function parseTableQuery(text) {
   if (!["row", "column", "table"].includes(config.format.scope)) {
     throw new Error("format.scope must be row, column, or table.");
   }
+
+  config.rowDims = rowDims;
+  config.colDims = colDims;
+  config.customDims = customDims;
+  config.filterFn = filterFn;
+  config.dataTransformFn = transformFn;
 
   return config;
 }
@@ -1897,12 +2421,45 @@ function aggregateValues(values, agg) {
   return AGGREGATORS[agg](numeric);
 }
 
+function dimensionLabel(dim) {
+  return dim.type === "custom" ? dim.name : dim.key;
+}
+
+function resolveDimensionValue(dim, item, context) {
+  if (dim.type === "custom") {
+    return context ? context[dim.name] : undefined;
+  }
+  const key = applyTemplate(dim.key, context, "dimension");
+  return fieldValue(item, key);
+}
+
+function applyDataTransform(value, transformFn) {
+  if (!transformFn) {
+    return value;
+  }
+  if (value === null || value === undefined) {
+    return value;
+  }
+  try {
+    const result = transformFn(value);
+    return Number.isNaN(result) ? null : result;
+  } catch (error) {
+    throw new Error(`data_transform failed: ${error.message}`);
+  }
+}
+
 function buildPivotTable(list, config) {
-  const rows = config.rows;
-  const cols = config.cols;
+  const rowDims = config.rowDims || parseDimensionList(config.rows || []);
+  const colDims = config.colDims || parseDimensionList(config.cols || []);
+  const rows = rowDims.map((dim) => dimensionLabel(dim));
+  const cols = colDims.map((dim) => dimensionLabel(dim));
   const grouping = config.grouping || [];
   const groupingAgg = grouping.length ? config.grouping_agg || config.agg : null;
   const bucketAgg = grouping.length ? groupingAgg : config.agg;
+  const customDims = config.customDims || collectCustomDims(rowDims, colDims);
+  const contexts = buildCustomContexts(customDims);
+  const filterFn = config.filterFn || null;
+  const transformFn = config.dataTransformFn || null;
   const numericFields = collectNumericFields(list);
   const valueKeys = config.values.length
     ? config.values
@@ -1923,50 +2480,63 @@ function buildPivotTable(list, config) {
       return;
     }
 
-    const rowLabel = rows.map((key) => labelFromValue(fieldValue(item, key)));
-    ensureLabelIndex(rowIndex, rowLabels, rowLabel);
-    const rowKey = rowLabel.join("||");
-
-    const colBase = cols.map((key) => labelFromValue(fieldValue(item, key)));
-    const groupLabel = grouping.map((key) => labelFromValue(fieldValue(item, key)));
-    const groupKey = grouping.length ? groupLabel.join("||") : "__all__";
-    valueKeys.forEach((valueKey) => {
-      const colLabel = [...colBase];
-      if (valueKeys.length > 1 || colBase.length === 0) {
-        colLabel.push(valueKey);
-      }
-      ensureLabelIndex(colIndex, colLabels, colLabel);
-      const colKey = colLabel.join("||");
-
-      if (!cellValues.has(rowKey)) {
-        cellValues.set(rowKey, new Map());
-      }
-      const rowMap = cellValues.get(rowKey);
-      if (!rowMap.has(colKey)) {
-        rowMap.set(colKey, new Map());
-      }
-      const colMap = rowMap.get(colKey);
-      if (!colMap.has(groupKey)) {
-        colMap.set(groupKey, []);
-      }
-      const bucket = colMap.get(groupKey);
-
-      if (bucketAgg === "count") {
-        bucket.push(1);
+    contexts.forEach((context) => {
+      if (filterFn && !filterFn(item, context)) {
         return;
       }
 
-      const raw = fieldValue(item, valueKey);
-      if (raw === undefined) {
-        return;
-      }
-      if (bucketAgg === "first" || bucketAgg === "last") {
-        bucket.push(raw);
-        return;
-      }
-      if (Number.isFinite(raw)) {
-        bucket.push(raw);
-      }
+      const rowLabel = rowDims.map((dim) =>
+        labelFromValue(resolveDimensionValue(dim, item, context))
+      );
+      ensureLabelIndex(rowIndex, rowLabels, rowLabel);
+      const rowKey = rowLabel.join("||");
+
+      const colBase = colDims.map((dim) =>
+        labelFromValue(resolveDimensionValue(dim, item, context))
+      );
+      const groupLabel = grouping.map((key) =>
+        labelFromValue(fieldValue(item, applyTemplate(key, context, "grouping")))
+      );
+      const groupKey = grouping.length ? groupLabel.join("||") : "__all__";
+      valueKeys.forEach((valueKey) => {
+        const resolvedValueKey = applyTemplate(valueKey, context, "values");
+        const colLabel = [...colBase];
+        if (valueKeys.length > 1 || colBase.length === 0) {
+          colLabel.push(valueKey);
+        }
+        ensureLabelIndex(colIndex, colLabels, colLabel);
+        const colKey = colLabel.join("||");
+
+        if (!cellValues.has(rowKey)) {
+          cellValues.set(rowKey, new Map());
+        }
+        const rowMap = cellValues.get(rowKey);
+        if (!rowMap.has(colKey)) {
+          rowMap.set(colKey, new Map());
+        }
+        const colMap = rowMap.get(colKey);
+        if (!colMap.has(groupKey)) {
+          colMap.set(groupKey, []);
+        }
+        const bucket = colMap.get(groupKey);
+
+        if (bucketAgg === "count") {
+          bucket.push(1);
+          return;
+        }
+
+        const raw = fieldValue(item, resolvedValueKey);
+        if (raw === undefined) {
+          return;
+        }
+        if (bucketAgg === "first" || bucketAgg === "last") {
+          bucket.push(raw);
+          return;
+        }
+        if (Number.isFinite(raw)) {
+          bucket.push(raw);
+        }
+      });
     });
   });
 
@@ -1989,7 +2559,10 @@ function buildPivotTable(list, config) {
       }
       if (!grouping.length) {
         const bucket = groupMap.get("__all__") || [];
-        matrix[rowIdx][colIdx] = aggregateValues(bucket, config.agg);
+        matrix[rowIdx][colIdx] = applyDataTransform(
+          aggregateValues(bucket, config.agg),
+          transformFn
+        );
         return;
       }
       const groupedValues = [];
@@ -1999,7 +2572,10 @@ function buildPivotTable(list, config) {
           groupedValues.push(groupedValue);
         }
       });
-      matrix[rowIdx][colIdx] = aggregateValues(groupedValues, config.agg);
+      matrix[rowIdx][colIdx] = applyDataTransform(
+        aggregateValues(groupedValues, config.agg),
+        transformFn
+      );
     });
   });
 
