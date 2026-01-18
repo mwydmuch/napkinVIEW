@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Experiment Visualizer</title>
+  <title>napkinVIEW</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -189,23 +189,16 @@
                 <p class="text-xs text-slate-500 dark:text-slate-400">Build pivot tables from file data and export LaTeX.</p>
               </div>
             </div>
-            <div class="mt-4 grid gap-3 lg:grid-cols-2">
-              <div class="rounded-xl border border-slate-200/70 bg-white px-4 py-3 dark:border-slate-700/60 dark:bg-slate-900/70">
-                <p class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Dataset</p>
-                <p class="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">All files (<span id="table-file-count">0</span>)</p>
-                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Use <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file__</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file_name__</code>, or <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__index__</code> in rows/cols/grouping. JSON paths like <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">epochs/0/train_utility</code> work too. If a file root is a list, each entry becomes a row.</p>
-              </div>
-              <label class="text-xs text-slate-500 dark:text-slate-400">
-                Saved configs
-                <select id="table-configs" class="mt-2 w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:focus:ring-sky-500"></select>
-              </label>
-            </div>
             <div class="mt-3 flex flex-wrap items-end gap-3">
               <label class="text-xs text-slate-500 dark:text-slate-400">
-                Config name
-                <input id="table-config-name" class="mt-2 w-full rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-400 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:placeholder:text-slate-500 dark:focus:ring-sky-500" type="text" placeholder="e.g. loss-summary">
+                Saved queries
+                <select id="table-configs" class="mt-2 h-10 w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:focus:ring-sky-500"></select>
               </label>
-              <button id="table-save" class="rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:bg-sky-400 dark:text-slate-900" type="button">Save config</button>
+              <label class="text-xs text-slate-500 dark:text-slate-400">
+                Query name
+                <input id="table-config-name" class="mt-2 h-10 w-full rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-400 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:placeholder:text-slate-500 dark:focus:ring-sky-500" type="text" placeholder="e.g. loss-summary">
+              </label>
+              <button id="table-save" class="h-10 rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:bg-sky-400 dark:text-slate-900" type="button">Save query</button>
             </div>
             <div class="mt-4">
               <label class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Query</label>
@@ -215,6 +208,7 @@
                 <p><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">rows</code> Row dimensions by field/path. Add custom sets with <code>{name in ['a','b']}</code> and use <code>{name}</code> in paths.</p>
                 <p><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">cols</code> Column dimensions (same syntax as rows).</p>
                 <p><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">values</code> Numeric fields/paths (comma list). Supports <code>{name}</code> templates. Empty = auto numeric fields.</p>
+                <p>Use <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file__</code>, <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__file_name__</code>, or <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">__index__</code> in rows/cols/grouping. JSON paths like <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">epochs/0/train_utility</code> work too. If a file root is a list, each entry becomes a row.</p>
                 <p><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">grouping</code> Optional pre-aggregation group-by keys. <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">grouping_agg</code> runs inside each group before the main <code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">agg</code>.</p>
                 <p><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">filter</code> Combine clauses with <code>and</code>/<code>or</code>. Ops: <code>=</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>in [a,b]</code>, <code>not in [a,b]</code>, <code>matches /regex/</code>, <code>not matches /regex/</code>.</p>
                 <p><code class="rounded bg-sky-100 px-2 py-0.5 dark:bg-sky-900/40 dark:text-sky-200">agg</code> Aggregation: <code>max</code>, <code>min</code>, <code>avg</code>, <code>std</code>, <code>max2nd</code>, <code>min2nd</code>, <code>sum</code>, <code>count</code>, <code>first</code>, <code>last</code>.</p>

@@ -3168,7 +3168,7 @@ async function loadTableConfigs() {
   select.innerHTML = "";
   const placeholder = document.createElement("option");
   placeholder.value = "";
-  placeholder.textContent = "Select a config";
+  placeholder.textContent = "Select a query";
   select.appendChild(placeholder);
   try {
     const payload = await fetchJSON("/api/table-configs");
@@ -3181,7 +3181,7 @@ async function loadTableConfigs() {
   } catch (error) {
     const option = document.createElement("option");
     option.value = "";
-    option.textContent = "Failed to load configs";
+    option.textContent = "Failed to load queries";
     select.appendChild(option);
   }
 }
@@ -3322,13 +3322,13 @@ function collectFilteredFiles(rows, config) {
   return filtered;
 }
 
-function renderTableFileStats(matchedPaths, filteredPaths) {
+function renderTableFileStats(allPaths, matchedPaths, filteredPaths) {
   const wrap = document.createElement("div");
   wrap.className =
     "rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs text-slate-600 space-y-2 dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-slate-200";
 
   const summary = document.createElement("div");
-  summary.textContent = `Files matched: ${matchedPaths.length}. After filter: ${filteredPaths.length}.`;
+  summary.textContent = `All files: ${allPaths.length}. Matched: ${matchedPaths.length}. After filter: ${filteredPaths.length}.`;
   wrap.appendChild(summary);
 
   const details = document.createElement("details");
@@ -3336,6 +3336,16 @@ function renderTableFileStats(matchedPaths, filteredPaths) {
   summaryEl.className = "cursor-pointer font-semibold text-slate-700 dark:text-slate-200";
   summaryEl.textContent = "Show file list";
   details.appendChild(summaryEl);
+
+  const allHeading = document.createElement("div");
+  allHeading.className = "mt-2 text-xs font-semibold text-slate-700 dark:text-slate-200";
+  allHeading.textContent = "All files";
+  details.appendChild(allHeading);
+  allPaths.forEach((path) => {
+    const line = document.createElement("div");
+    line.textContent = path;
+    details.appendChild(line);
+  });
 
   const matchedHeading = document.createElement("div");
   matchedHeading.className = "mt-2 text-xs font-semibold text-slate-700 dark:text-slate-200";
@@ -3408,7 +3418,8 @@ async function handleTableRun() {
       const matchedPaths = dataset.matchedPaths || [];
       const filteredSet = collectFilteredFiles(dataset.rows, config);
       const filteredPaths = matchedPaths.filter((path) => filteredSet.has(path));
-      output.appendChild(renderTableFileStats(matchedPaths, filteredPaths));
+      const allPaths = state.flatFiles || [];
+      output.appendChild(renderTableFileStats(allPaths, matchedPaths, filteredPaths));
       const warnings = renderDatasetWarnings(dataset.warnings);
       if (warnings) {
         output.appendChild(warnings);
@@ -3470,7 +3481,7 @@ async function handleTableSave() {
   const name = nameInput.value.trim();
   if (!name) {
     if (error) {
-      error.textContent = "Config name is required.";
+      error.textContent = "Query name is required.";
     }
     return;
   }
@@ -3503,7 +3514,7 @@ async function handleTableSave() {
       }),
     });
     if (error) {
-      error.textContent = "Config saved.";
+      error.textContent = "Query saved.";
     }
     await loadTableConfigs();
     const configSelect = document.getElementById("table-configs");
