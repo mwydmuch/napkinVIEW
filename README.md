@@ -33,6 +33,46 @@ napkinview --root_dir=/path/to/experiments --port=8000
 
 Sample/test files live in `examples`.
 
+## Generate tables from code
+
+You can run the table/LaTeX generator from Python without the browser UI.
+This binding executes the same query engine logic in JS, so `node` must be available on `PATH`.
+
+```python
+from napkinview import generate_table_from_loaded
+
+query = """
+rows=__file_name__
+values=metrics/0/train_loss,metrics/0/val_loss
+agg=avg
+"""
+
+loaded = [
+    {"path": "run_a.json", "data": {"metrics": [{"train_loss": 0.7, "val_loss": 0.8}]}},
+    {"path": "run_b.json", "data": {"metrics": [{"train_loss": 0.5, "val_loss": 0.6}]}},
+]
+
+result = generate_table_from_loaded(query, loaded)
+print(result["latex"])
+```
+
+`loaded` can also be a list of plain JSON objects/lists (paths are auto-generated).
+
+## CLI table generator
+
+Use `napkinview-table` for batch generation.
+
+Input file can be:
+- A JSON array of items.
+- A JSON object with `items` and optional `query`.
+
+```bash
+napkinview-table \
+  --input-json input_payload.json \
+  --query-file query.txt \
+  --output-json table_output.json
+```
+
 ## Config storage
 
 Saved queries/configs are stored in `.napkinview/` under the configured root directory.
@@ -49,4 +89,3 @@ MIT License. See `LICENSE` file for details.
 
 Feel free to modify and use as you like! Pull requests welcome. 
 The project is easy to be modified and extended by coding agents.
-

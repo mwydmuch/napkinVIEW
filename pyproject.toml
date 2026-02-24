@@ -18,6 +18,7 @@ dynamic = ["version"]
 
 [project.scripts]
 napkinview = "napkinview:main"
+napkinview-table = "napkinview.table_codegen:main"
 
 [tool.setuptools]
 packages = ["napkinview"]
