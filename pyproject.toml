@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "napkinview"
-description = "Small, vibe-coded web app for browsing and visualizing JSON/YAML/TOML files."
+description = "Small, vibe-coded cli utility/web app for browsing and visualizing JSON/YAML/TOML files as html/json/latex tables."
 readme = "README.md"
 requires-python = ">=3.9"
 license = {file = "LICENSE"}
 dependencies = [
-  "fire>=0.5",
+  "click>=8.1",
   "pyyaml>=6.0",
   "tomli>=2.0; python_version < '3.11'",
 ]
@@ -18,7 +18,6 @@ dynamic = ["version"]
 
 [project.scripts]
 napkinview = "napkinview:main"
-napkinview-table = "napkinview.table_codegen:main"
 
 [tool.setuptools]
 packages = ["napkinview"]

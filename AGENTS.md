@@ -1,8 +1,9 @@
 # Agent Notes
 
 ## Scope and layout
-- Python server in `napkinview/napkinview.py`, front-end in `napkinview/public/index.html` and `napkinview/public/app.js`.
-- Sample data lives in `examples/`.
+- CLI entrypoint in `napkinview/napkinview.py`, UI server in `napkinview/ui.py`, table generation helpers in `napkinview/tablegen.py`.
+- Front-end in `napkinview/public/index.html` and `napkinview/public/app.js`.
+- Sample data lives in `examples/data/` (with helper scripts in `examples/`).
 - Saved table queries/configs live in `.napkinview/` at the server root (user data).
 
 ## UI style and design choices

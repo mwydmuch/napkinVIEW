@@ -20,7 +20,7 @@ pip install -e .
 ## Run
 
 ```bash
-napkinview
+napkinview ui
 ```
 
 Then open `http://127.0.0.1:8000`.
@@ -28,7 +28,7 @@ Then open `http://127.0.0.1:8000`.
 Point it somewhere else:
 
 ```bash
-napkinview --root_dir=/path/to/experiments --port=8000
+napkinview ui --root-dir=/path/to/experiments --port=8000
 ```
 
 Sample/test files live in `examples`.
@@ -59,18 +59,34 @@ print(result["latex"])
 `loaded` can also be a list of plain JSON objects/lists (paths are auto-generated).
 
 ## CLI table generator
-
-Use `napkinview-table` for batch generation.
+The table generator is now available as the `tablegen` mode on the main CLI:
 
 Input file can be:
 - A JSON array of items.
 - A JSON object with `items` and optional `query`.
+- One or more glob patterns for data files (`.json`, `.yaml`, `.yml`, `.toml`).
 
 ```bash
-napkinview-table \
-  --input-json input_payload.json \
+napkinview tablegen \
+  --input-glob "examples/data/*.json" \
+  --input-glob "examples/data/*.yaml" \
+  --output-format both \
   --query-file query.txt \
-  --output-json table_output.json
+  --output table_output.json
+```
+
+`--output-format` options:
+- `json`: full engine payload (`config`, `pivot`, `latex`, stats/warnings)
+- `pivot`: pivot object only (`rowDims`, `colDims`, `rowLabels`, `colLabels`, `matrix`)
+- `html`: HTML `<table>` only
+- `latex`: LaTeX table text only
+- `both`: JSON object with `html` and `latex`
+
+You can also run one of the example scripts:
+
+```bash
+cd examples
+./create_table_from_examples.sh
 ```
 
 ## Config storage
@@ -79,7 +95,8 @@ Saved queries/configs are stored in `.napkinview/` under the configured root dir
 
 ## Technology overview
 
-- Python HTTP server in `napkinview/napkinview.py` that serves the static UI.
+- Python HTTP server code in `napkinview/ui.py` with CLI wiring in `napkinview/napkinview.py`.
+- Table generation bindings and glob/file ingestion are implemented in `napkinview/tablegen.py`.
 - Scans a root directory for `.json`, `.yml`, `.yaml`, `.toml` files (excluding common virtualenv/git folders).
 - Front-end uses Tailwind + Plotly from CDNs for the viewer, plots, and table builder.
 
