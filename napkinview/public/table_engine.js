@@ -1359,6 +1359,16 @@
     return text;
   }
 
+  function escapeHtml(value) {
+    const text = String(value);
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function buildLatexTable(pivot, format, dataFormatFn, latexSeparators) {
     const colLevels = pivot.colLabels[0] ? pivot.colLabels[0].length : 0;
     const rowLevels = pivot.rowDims.length;
@@ -1437,6 +1447,86 @@
     }
     lines.push("\\end{tabular}");
     return lines.join("\n");
+  }
+
+  function buildHtmlTable(pivot, format, dataFormatFn) {
+    const colLevels = pivot.colLabels[0] ? pivot.colLabels[0].length : 0;
+    const rowLevels = pivot.rowDims.length;
+    const { boldSet, italicSet, underscoreSet } = computeFormatSets(pivot.matrix, format);
+    const lines = [];
+    lines.push("<table>");
+
+    if (colLevels > 0) {
+      lines.push("<thead>");
+      for (let level = 0; level < colLevels; level += 1) {
+        lines.push("<tr>");
+        if (level === 0 && rowLevels) {
+          pivot.rowDims.forEach((label) => {
+            lines.push(`<th rowspan="${colLevels}">${escapeHtml(label)}</th>`);
+          });
+        }
+        const groups = columnGroups(pivot.colLabels, level);
+        groups.forEach((group) => {
+          const label = group.label || "--";
+          lines.push(`<th colspan="${group.span}">${escapeHtml(label)}</th>`);
+        });
+        lines.push("</tr>");
+      }
+      lines.push("</thead>");
+    }
+
+    lines.push("<tbody>");
+    const rowSpanMaps = pivot.rowDims.map((_, level) => rowSpans(pivot.rowLabels, level));
+    pivot.rowLabels.forEach((rowLabel, rowIdx) => {
+      lines.push("<tr>");
+
+      pivot.rowDims.forEach((_, level) => {
+        const span = rowSpanMaps[level][rowIdx];
+        if (!span) {
+          return;
+        }
+        const label = rowLabel[level] || "--";
+        lines.push(`<th rowspan="${span}">${escapeHtml(label)}</th>`);
+      });
+
+      const colCount = pivot.matrix[rowIdx] ? pivot.matrix[rowIdx].length : pivot.colLabels.length;
+      for (let colIdx = 0; colIdx < colCount; colIdx += 1) {
+        const key = `${rowIdx}|${colIdx}`;
+        let cell = escapeHtml(formatCellValue(pivot.matrix[rowIdx][colIdx], dataFormatFn));
+        if (italicSet.has(key)) {
+          cell = `<em>${cell}</em>`;
+        }
+        if (boldSet.has(key)) {
+          cell = `<strong>${cell}</strong>`;
+        }
+        if (underscoreSet.has(key)) {
+          cell = `<u>${cell}</u>`;
+        }
+        lines.push(`<td>${cell}</td>`);
+      }
+      lines.push("</tr>");
+    });
+    lines.push("</tbody>");
+    lines.push("</table>");
+
+    return lines.join("\n");
+  }
+
+  function buildHtmlFromResult(result) {
+    if (!isPlainObject(result) || !isPlainObject(result.pivot)) {
+      throw new Error("Result with pivot is required.");
+    }
+    const config = isPlainObject(result.config) ? result.config : {};
+    const format = isPlainObject(config.format)
+      ? {
+          bold: Array.isArray(config.format.bold) ? config.format.bold : [],
+          italic: Array.isArray(config.format.italic) ? config.format.italic : [],
+          underscore: Array.isArray(config.format.underscore) ? config.format.underscore : [],
+          scope: config.format.scope || "column",
+        }
+      : { bold: [], italic: [], underscore: [], scope: "column" };
+    const dataFormatFn = compileDataFormat(config.data_format || "");
+    return buildHtmlTable(result.pivot, format, dataFormatFn);
   }
 
   function buildDatasetRows(list, meta) {
@@ -1594,7 +1684,7 @@
     };
   }
 
-  function generateFromLoaded(loadedItems, queryText) {
+  function generateFromLoaded(loadedItems, queryText, options) {
     const query = String(queryText || "").trim();
     if (!query) {
       throw new Error("Query text is required.");
@@ -1615,7 +1705,7 @@
     const filteredSet = collectFilteredFiles(dataset.rows, config);
     const filteredPaths = dataset.matchedPaths.filter((path) => filteredSet.has(path));
 
-    return {
+    const result = {
       config: stripConfigForJson(config),
       pivot,
       latex,
@@ -1626,6 +1716,10 @@
       },
       warnings: dataset.warnings,
     };
+    if (options && options.includeHtml) {
+      result.html = buildHtmlTable(pivot, config.format, config.dataFormatFn);
+    }
+    return result;
   }
 
   return {
@@ -1636,6 +1730,8 @@
     parseTableQuery,
     buildPivotTable,
     buildLatexTable,
+    buildHtmlTable,
+    buildHtmlFromResult,
     buildDatasetFromLoaded,
     collectFilteredFiles,
     generateFromLoaded,

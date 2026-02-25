@@ -19,12 +19,21 @@ async function main() {
     const payload = input.trim() ? JSON.parse(input) : {};
     const action = payload.action || "generate";
 
-    if (action !== "generate") {
-      throw new Error(`Unsupported action: ${action}`);
+    if (action === "generate") {
+      const result = engine.generateFromLoaded(payload.items || [], payload.query || "", {
+        includeHtml: Boolean(payload.include_html),
+      });
+      process.stdout.write(JSON.stringify({ ok: true, result }));
+      return;
     }
 
-    const result = engine.generateFromLoaded(payload.items || [], payload.query || "");
-    process.stdout.write(JSON.stringify({ ok: true, result }));
+    if (action === "render_html") {
+      const html = engine.buildHtmlFromResult(payload.result || {});
+      process.stdout.write(JSON.stringify({ ok: true, result: { html } }));
+      return;
+    }
+
+    throw new Error(`Unsupported action: ${action}`);
   } catch (error) {
     process.stdout.write(
       JSON.stringify({

@@ -97,6 +97,7 @@ Saved queries/configs are stored in `.napkinview/` under the configured root dir
 
 - Python HTTP server code in `napkinview/ui.py` with CLI wiring in `napkinview/napkinview.py`.
 - Table generation bindings and glob/file ingestion are implemented in `napkinview/tablegen.py`.
+- HTML/LaTeX rendering logic for table outputs is shared in `napkinview/public/table_engine.js`.
 - Scans a root directory for `.json`, `.yml`, `.yaml`, `.toml` files (excluding common virtualenv/git folders).
 - Front-end uses Tailwind + Plotly from CDNs for the viewer, plots, and table builder.
 

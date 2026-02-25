@@ -96,18 +96,20 @@ def tablegen(
         raise click.UsageError("Provide at least one input source: --input-json or --input-glob.")
 
     try:
+        lowered_output_format = output_format.lower()
         result = run_tablegen(
             input_json=input_json,
             input_globs=list(input_glob),
             query=query,
             query_file=query_file,
+            include_html=lowered_output_format in {"html", "both"},
         )
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
 
     text = _serialize_output(
         result,
-        output_format=output_format.lower(),
+        output_format=lowered_output_format,
         compact=compact,
     )
     if output is None:
